@@ -43,7 +43,33 @@ initMockData();
 function getLocal(key) { return JSON.parse(localStorage.getItem(key) || "[]"); }
 function setLocal(key, data) { localStorage.setItem(key, JSON.stringify(data)); }
 
-async function fetchSheetData(sheetName) {
+// Apps Script returns the whole sheet on every GET, so reuse a recent download
+// (and share one in-flight request) instead of re-fetching on every page/navigation.
+const SHEET_CACHE_TTL_MS = 60 * 1000;
+const sheetCache = new Map(); // sheetName -> { rows, at }
+const sheetInflight = new Map(); // sheetName -> Promise
+
+function invalidateSheetCache(sheetName) {
+  if (sheetName) sheetCache.delete(sheetName);
+  else sheetCache.clear();
+}
+
+async function fetchSheetData(sheetName, { force = false } = {}) {
+  const cached = sheetCache.get(sheetName);
+  if (!force && cached && Date.now() - cached.at < SHEET_CACHE_TTL_MS) return cached.rows;
+  if (sheetInflight.has(sheetName)) return sheetInflight.get(sheetName);
+
+  const request = fetchSheetDataFresh(sheetName)
+    .then(rows => {
+      if (rows) sheetCache.set(sheetName, { rows, at: Date.now() });
+      return rows;
+    })
+    .finally(() => sheetInflight.delete(sheetName));
+  sheetInflight.set(sheetName, request);
+  return request;
+}
+
+async function fetchSheetDataFresh(sheetName) {
   if (!APPSCRIPT_URL) {
     console.warn("APPSCRIPT_URL is not set in .env!");
     return null;
@@ -92,6 +118,7 @@ async function postGeneric(action, sheetName, payload = {}) {
       method: "POST",
       body: formData
     });
+    invalidateSheetCache(sheetName);
     const text = await res.text();
     try {
       return JSON.parse(text);
@@ -259,6 +286,17 @@ function mapRowsToMaster(rows) {
     });
   }
   return masterData;
+}
+
+// Keeps an entry if it belongs to one of the user's firms OR was created by the user.
+// params.createdBy: string or array of identifiers (username, display name);
+// params.firmName: comma-separated firm names. Neither set = full access.
+function filterByAccess(entries, params = {}) {
+  const norm = (v) => (v || "").toString().toLowerCase().trim();
+  const creators = [].concat(params.createdBy || []).map(norm).filter(Boolean);
+  const firms = (params.firmName || "").split(",").map(norm).filter(Boolean);
+  if (creators.length === 0 && firms.length === 0) return entries;
+  return entries.filter(e => firms.includes(norm(e.firmName)) || creators.includes(norm(e.createdBy)));
 }
 
 function recalculateBalances(entries) {
@@ -448,7 +486,7 @@ export const api = {
   getEntries: async (params = {}) => {
     let entries = [];
     if (APPSCRIPT_URL) {
-      const rows = await fetchSheetData("FMS");
+      const rows = await fetchSheetData("FMS", { force: Boolean(params.force) });
       if (rows) {
         entries = mapRowsToEntries(rows);
         setLocal(MOCK_STORAGE_KEY_ENTRIES, entries);
@@ -463,10 +501,7 @@ export const api = {
     if (params.status) {
       entries = entries.filter(e => e.status === params.status || (!e.status && params.status === "Approved"));
     }
-    if (params.createdBy) {
-      const cBy = params.createdBy.toLowerCase();
-      entries = entries.filter(e => e.createdBy.toLowerCase() === cBy);
-    }
+    entries = filterByAccess(entries, params);
     if (params.startDate) entries = entries.filter(e => e.date >= params.startDate);
     if (params.endDate) entries = entries.filter(e => e.date <= params.endDate);
     if (params.department) entries = entries.filter(e => e.department.toLowerCase() === params.department.toLowerCase());
@@ -500,11 +535,7 @@ export const api = {
 
   getSummary: async (params = {}) => {
     let entries = getLocal(MOCK_STORAGE_KEY_ENTRIES).filter(e => e.status === "Approved" || !e.status);
-    
-    if (params.createdBy) {
-      const cBy = params.createdBy.toLowerCase();
-      entries = entries.filter(e => e.createdBy.toLowerCase() === cBy);
-    }
+    entries = filterByAccess(entries, params);
 
     const todayStr = new Date().toISOString().split("T")[0];
     const monthStr = todayStr.substring(0, 7);

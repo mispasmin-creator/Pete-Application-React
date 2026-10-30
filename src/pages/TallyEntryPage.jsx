@@ -17,6 +17,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { toViewUrl } from '../utils/driveUrl';
+import Pagination, { usePagination } from '../components/Pagination';
 
 export default function TallyEntryPage() {
   const { user, isAdmin } = useAuth();
@@ -33,10 +34,10 @@ export default function TallyEntryPage() {
   const [firmNameFilter, setFirmNameFilter] = useState('All');
   const [userNameFilter, setUserNameFilter] = useState('All');
 
-  const fetchEntries = useCallback(async () => {
+  const fetchEntries = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const res = await api.getEntries({ limit: 200 });
+      const res = await api.getEntries({ limit: 100000, force: force === true });
       if (res.success && res.entries) {
         // HOD Approved entries only (Must be Approved by HOD)
         const approved = res.entries.filter(e => e.status === 'Approved' || Boolean(e.actual1));
@@ -125,6 +126,12 @@ export default function TallyEntryPage() {
     return matchesSearch && matchesGroupHead && matchesFirm && matchesUser;
   });
 
+  const pager = usePagination(
+    filteredList,
+    15,
+    [activeTab, search, groupHeadFilter, firmNameFilter, userNameFilter].join('|')
+  );
+
   return (
     <div className="space-y-6 pb-12 animate-fade-in">
       {/* HEADER */}
@@ -139,7 +146,7 @@ export default function TallyEntryPage() {
 
         <div className="flex items-center space-x-3 w-full sm:w-auto justify-between sm:justify-end">
           <button
-            onClick={fetchEntries}
+            onClick={() => fetchEntries(true)}
             className="p-2.5 bg-white hover:bg-slate-50 text-slate-600 rounded-xl border border-slate-200 transition-colors shadow-sm"
             title="Refresh List"
           >
@@ -278,7 +285,7 @@ export default function TallyEntryPage() {
                   </td>
                 </tr>
               ) : filteredList.length > 0 ? (
-                filteredList.map((entry) => (
+                pager.pageItems.map((entry) => (
                   <tr key={entry.id} className="hover:bg-slate-50 transition-colors">
                     <td className="py-3.5 px-4 font-bold text-slate-900 whitespace-nowrap">
                       {entry.firmName || '-'}
@@ -393,6 +400,7 @@ export default function TallyEntryPage() {
             </tbody>
           </table>
         </div>
+        <Pagination pager={pager} />
       </div>
 
       {/* VERIFY TALLY ENTRY MODAL */}

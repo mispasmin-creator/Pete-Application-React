@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
+import Pagination, { usePagination } from '../components/Pagination';
 
 const AVAILABLE_PAGES = [
   { id: 'dashboard', name: 'Dashboard', path: '/', icon: LayoutDashboard, desc: 'Overview & analytics' },
@@ -377,6 +378,8 @@ export default function UserManagementPage() {
     );
   });
 
+  const pager = usePagination(filteredUsers, 15, search);
+
   return (
     <div className="space-y-6 pb-12 animate-fade-in">
       {/* HEADER BAR */}
@@ -455,7 +458,7 @@ export default function UserManagementPage() {
                   </td>
                 </tr>
               ) : filteredUsers.length > 0 ? (
-                filteredUsers.map((u, idx) => {
+                pager.pageItems.map((u, idx) => {
                   const firmParts = (u.firmName || '').split(',').map(f => f.trim()).filter(Boolean);
                   const isAll = !u.firmName || u.firmName === 'All' || firmParts.includes('All');
                   const rolePages = parseRoleToPages(u.role);
@@ -578,6 +581,7 @@ export default function UserManagementPage() {
             </tbody>
           </table>
         </div>
+        <Pagination pager={pager} />
       </div>
 
       {/* ADD USER MODAL */}

@@ -63,29 +63,20 @@ export default function DashboardPage() {
       const hasFullAccess = isAdmin || user?.firmName === 'All' || userFirms.includes('all') || userFirms.length === 0;
       const params = {
         timeframe,
-        createdBy: hasFullAccess ? '' : (user?.email || ''),
+        createdBy: hasFullAccess ? '' : [user?.email, user?.username, user?.name].filter(Boolean),
         firmName: hasFullAccess ? '' : (user?.firmName || '')
       };
 
-      const [summaryRes, entriesRes] = await Promise.all([
-        api.getSummary(params),
-        api.getEntries({ ...params, page: 1, limit: 10 })
-      ]);
+      // Entries first: getEntries refreshes the local cache that getSummary reads
+      const entriesRes = await api.getEntries({ ...params, page: 1, limit: 10 });
+      const summaryRes = await api.getSummary(params);
 
       if (summaryRes.success && summaryRes.summary) {
         setSummary(summaryRes.summary);
       }
 
       if (entriesRes.success && entriesRes.entries) {
-        const userEmail = (user?.email || '').toLowerCase().trim();
-
-        const filtered = hasFullAccess ? entriesRes.entries : entriesRes.entries.filter(e => {
-          const eFirm = (e.firmName || '').toLowerCase().trim();
-          const eUser = (e.createdBy || '').toLowerCase().trim();
-          return (userFirms.length > 0 && userFirms.includes(eFirm)) || (userEmail && eUser === userEmail);
-        });
-
-        setRecentEntries(filtered);
+        setRecentEntries(entriesRes.entries);
       }
     } catch (err) {
       console.error('Failed to load dashboard data:', err);

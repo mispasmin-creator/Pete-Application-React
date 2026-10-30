@@ -20,19 +20,85 @@ function doGet(e) {
             return jsonError(`Sheet '${sheetName}' not found`);
         }
 
-        const data = sheet.getDataRange().getValues();
-        const result = {
-            success: true,
-            updated: new Date().toISOString(),
-            rows: data.length,
-            data: data
-        };
+        // Serve the last read from CacheService when available; any write via
+        // doPost clears it, so reads never go stale after an insert/update/delete.
+        let json = readSheetCache(sheetName);
+        if (!json) {
+            const data = sheet.getDataRange().getValues();
+            json = JSON.stringify({
+                success: true,
+                updated: new Date().toISOString(),
+                rows: data.length,
+                data: data
+            });
+            writeSheetCache(sheetName, json);
+        }
 
-        return ContentService.createTextOutput(JSON.stringify(result))
+        return ContentService.createTextOutput(json)
             .setMimeType(ContentService.MimeType.JSON);
 
     } catch (err) {
         return jsonError(err.message || "Server error");
+    }
+}
+
+// ---- Sheet read cache (CacheService values are limited to ~100KB, so chunk) ----
+var SHEET_CACHE_SECONDS = 300;
+var SHEET_CACHE_CHUNK = 90000;
+var currentWriteSheet = null;
+
+function sheetCacheKey(sheetName, suffix) {
+    return "sheet:" + sheetName + ":" + suffix;
+}
+
+function readSheetCache(sheetName) {
+    try {
+        var cache = CacheService.getScriptCache();
+        var count = parseInt(cache.get(sheetCacheKey(sheetName, "n")));
+        if (!count) return null;
+
+        var keys = [];
+        for (var i = 0; i < count; i++) keys.push(sheetCacheKey(sheetName, i));
+        var chunks = cache.getAll(keys);
+
+        var parts = [];
+        for (var j = 0; j < count; j++) {
+            var part = chunks[sheetCacheKey(sheetName, j)];
+            if (part === undefined || part === null) return null;
+            parts.push(part);
+        }
+        return parts.join("");
+    } catch (err) {
+        return null;
+    }
+}
+
+function writeSheetCache(sheetName, json) {
+    try {
+        var cache = CacheService.getScriptCache();
+        var values = {};
+        var count = Math.ceil(json.length / SHEET_CACHE_CHUNK);
+        // Very large sheets are not worth caching (cache has a total size cap)
+        if (count > 40) return;
+        for (var i = 0; i < count; i++) {
+            values[sheetCacheKey(sheetName, i)] = json.substring(i * SHEET_CACHE_CHUNK, (i + 1) * SHEET_CACHE_CHUNK);
+        }
+        values[sheetCacheKey(sheetName, "n")] = String(count);
+        cache.putAll(values, SHEET_CACHE_SECONDS);
+    } catch (err) {
+        console.error("Sheet cache write failed:", err);
+    }
+}
+
+function invalidateSheetCache(sheetName) {
+    try {
+        var cache = CacheService.getScriptCache();
+        var count = parseInt(cache.get(sheetCacheKey(sheetName, "n"))) || 0;
+        var keys = [sheetCacheKey(sheetName, "n")];
+        for (var i = 0; i < count; i++) keys.push(sheetCacheKey(sheetName, i));
+        cache.removeAll(keys);
+    } catch (err) {
+        console.error("Sheet cache invalidate failed:", err);
     }
 }
 
@@ -43,6 +109,8 @@ function jsonError(msg) {
 }
 
 function jsonSuccess(msg, additionalData) {
+    // Writes finish here: drop the cached read again so the next GET is fresh
+    if (currentWriteSheet) invalidateSheetCache(currentWriteSheet);
     const response = { success: true, message: msg, ...additionalData };
     return ContentService.createTextOutput(JSON.stringify(response))
         .setMimeType(ContentService.MimeType.JSON);
@@ -91,6 +159,9 @@ function doPost(e) {
         if (!sheet) {
             throw new Error("Sheet '" + sheetName + "' not found");
         }
+
+        currentWriteSheet = sheetName;
+        invalidateSheetCache(sheetName);
 
         // ============== OPTIMIZED INSERT ==============
         if (action === 'insert') {

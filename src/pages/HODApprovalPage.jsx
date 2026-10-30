@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ShieldCheck, CheckCircle, AlertCircle, RefreshCw, Check, X, Clock, History, Eye, FileText, ExternalLink, Search, Filter } from 'lucide-react';
 import { api } from '../services/api';
 import { toViewUrl } from '../utils/driveUrl';
+import Pagination, { usePagination } from '../components/Pagination';
 
 export default function HODApprovalPage() {
   const [activeTab, setActiveTab] = useState('pending'); // 'pending' | 'history'
@@ -18,10 +19,10 @@ export default function HODApprovalPage() {
   const [firmNameFilter, setFirmNameFilter] = useState('All');
   const [userNameFilter, setUserNameFilter] = useState('All');
 
-  const fetchEntries = useCallback(async () => {
+  const fetchEntries = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const res = await api.getEntries({ limit: 200 });
+      const res = await api.getEntries({ limit: 100000, force: force === true });
       if (res.success && res.entries) {
         const pending = res.entries.filter(e => e.status !== 'Approved' && e.status !== 'Rejected' && !e.actual1);
         const history = res.entries.filter(e => e.status === 'Approved' || e.status === 'Rejected' || Boolean(e.actual1));
@@ -124,6 +125,10 @@ export default function HODApprovalPage() {
   const filteredEntries = applyFilters(entries);
   const filteredHistoryEntries = applyFilters(historyEntries);
 
+  const filterKey = [search, groupHeadFilter, firmNameFilter, userNameFilter].join('|');
+  const pendingPager = usePagination(filteredEntries, 15, filterKey);
+  const historyPager = usePagination(filteredHistoryEntries, 15, filterKey);
+
   return (
     <div className="space-y-6 pb-8">
       {/* HEADER */}
@@ -138,7 +143,7 @@ export default function HODApprovalPage() {
           </p>
         </div>
         <button 
-          onClick={fetchEntries}
+          onClick={() => fetchEntries(true)}
           className="flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-600 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors border border-slate-200 shadow-sm"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-emerald-600' : ''}`} />
@@ -276,7 +281,7 @@ export default function HODApprovalPage() {
                     </td>
                   </tr>
                 ) : filteredEntries.length > 0 ? (
-                  filteredEntries.map((entry) => {
+                  pendingPager.pageItems.map((entry) => {
                     const isCredit = entry.creditAmount > 0;
                     return (
                       <tr
@@ -388,6 +393,7 @@ export default function HODApprovalPage() {
               </tbody>
             </table>
           </div>
+          <Pagination pager={pendingPager} />
         </div>
       )}
 
@@ -413,7 +419,7 @@ export default function HODApprovalPage() {
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
                 {filteredHistoryEntries.length > 0 ? (
-                  filteredHistoryEntries.map((entry, idx) => (
+                  historyPager.pageItems.map((entry, idx) => (
                     <tr key={idx} className="hover:bg-slate-50/50 transition-colors">
                       <td className="py-3.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
                         {entry.firmName || '-'}
@@ -512,6 +518,7 @@ export default function HODApprovalPage() {
               </tbody>
             </table>
           </div>
+          <Pagination pager={historyPager} />
         </div>
       )}
 

@@ -7,8 +7,6 @@ import {
   Eye, 
   Edit3, 
   Trash2, 
-  ChevronLeft, 
-  ChevronRight, 
   Calendar, 
   Building, 
   Tag, 
@@ -24,6 +22,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { toViewUrl } from '../utils/driveUrl';
+import Pagination, { usePagination } from '../components/Pagination';
 
 // Hardcoded options removed. Data is now fetched dynamically from the Master sheet.
 export default function PeteRecordPage() {
@@ -39,11 +38,6 @@ export default function PeteRecordPage() {
   const [firmNameFilter, setFirmNameFilter] = useState('All');
   const [userNameFilter, setUserNameFilter] = useState('All');
 
-  // Pagination & Sorting States
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(15);
-  const [totalCount, setTotalCount] = useState(0);
-
   // Data States
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -57,14 +51,14 @@ export default function PeteRecordPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [toastMsg, setToastMsg] = useState(null);
 
-  const fetchEntries = useCallback(async () => {
+  const fetchEntries = useCallback(async (force = false) => {
     setLoading(true);
     try {
       const userFirms = (user?.firmName || '').toLowerCase().split(',').map(f => f.trim()).filter(Boolean);
       const hasFullAccess = isAdmin || user?.firmName === 'All' || userFirms.includes('all') || userFirms.length === 0;
       const params = {
-        page,
-        limit,
+        limit: 100000, // fetch all matching rows; paging is done in the table below
+        force: force === true,
         search,
         startDate,
         endDate,
@@ -72,19 +66,13 @@ export default function PeteRecordPage() {
         groupHead: groupHead === 'All' ? '' : groupHead,
         personName,
         status: 'Approved',
-        createdBy: hasFullAccess ? '' : (user?.email || ''),
+        createdBy: hasFullAccess ? '' : [user?.email, user?.username, user?.name].filter(Boolean),
         firmName: hasFullAccess ? '' : (user?.firmName || '')
       };
 
       const res = await api.getEntries(params);
       if (res.success && res.entries) {
-        const userEmail = (user?.email || '').toLowerCase().trim();
-
-        const filtered = hasFullAccess ? res.entries : res.entries.filter(e => {
-          const eFirm = (e.firmName || '').toLowerCase().trim();
-          const eUser = (e.createdBy || '').toLowerCase().trim();
-          return (userFirms.length > 0 && userFirms.includes(eFirm)) || (userEmail && eUser === userEmail);
-        });
+        const filtered = res.entries;
 
         // Compute running balance on frontend: sort oldest→newest, calculate, then re-sort newest→oldest for display
         const sortedOldFirst = [...filtered].sort((a, b) => {
@@ -105,14 +93,13 @@ export default function PeteRecordPage() {
         });
 
         setEntries(sortedOldFirst);
-        setTotalCount(sortedOldFirst.length);
       }
     } catch (err) {
       console.error('Failed to fetch entries:', err);
     } finally {
       setLoading(false);
     }
-  }, [page, limit, search, startDate, endDate, department, groupHead, personName, isAdmin, user?.firmName, user?.email]);
+  }, [search, startDate, endDate, department, groupHead, personName, isAdmin, user?.firmName, user?.email]);
 
   useEffect(() => {
     fetchEntries();
@@ -173,7 +160,7 @@ export default function PeteRecordPage() {
       if (res.success) {
         setToastMsg('Entry deleted successfully');
         setDeleteId(null);
-        fetchEntries();
+        fetchEntries(true);
       } else {
         alert(res.error || 'Failed to delete entry');
       }
@@ -194,7 +181,7 @@ export default function PeteRecordPage() {
       if (res.success) {
         setToastMsg('Entry updated successfully');
         setEditEntry(null);
-        fetchEntries();
+        fetchEntries(true);
       } else {
         alert(res.error || 'Failed to update entry');
       }
@@ -212,8 +199,6 @@ export default function PeteRecordPage() {
       maximumFractionDigits: 2
     }).format(amt || 0);
   };
-
-  const totalPages = Math.ceil(totalCount / limit) || 1;
 
   // Apply frontend filters for Firm Name and User Name
   const filteredRaw = entries.filter(e => {
@@ -249,6 +234,12 @@ export default function PeteRecordPage() {
     displayEntries = filteredRaw;
   }
 
+  const pager = usePagination(
+    displayEntries,
+    15,
+    [search, startDate, endDate, department, groupHead, personName, firmNameFilter, userNameFilter].join('|')
+  );
+
   // Closing Balance Calculations (based on filtered displayEntries)
   const totalCredit = displayEntries.reduce((sum, e) => sum + (parseFloat(e.creditAmount) || 0), 0);
   const totalDebit = displayEntries.reduce((sum, e) => sum + (parseFloat(e.debitAmount) || 0), 0);
@@ -268,7 +259,7 @@ export default function PeteRecordPage() {
 
         <div className="flex items-center space-x-3 w-full md:w-auto justify-between md:justify-end">
           <button
-            onClick={fetchEntries}
+            onClick={() => fetchEntries(true)}
             className="p-2.5 bg-white hover:bg-slate-50 text-slate-600 rounded-xl border border-slate-200 transition-colors shadow-sm"
             title="Refresh Table"
           >
@@ -312,7 +303,7 @@ export default function PeteRecordPage() {
               type="text"
               placeholder="Search reason, person, ID..."
               value={search}
-              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+              onChange={(e) => { setSearch(e.target.value) }}
               className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl pl-9 pr-3 py-2.5 text-slate-900 placeholder-slate-400 outline-none"
             />
           </div>
@@ -322,7 +313,7 @@ export default function PeteRecordPage() {
             <input
               type="date"
               value={startDate}
-              onChange={(e) => { setStartDate(e.target.value); setPage(1); }}
+              onChange={(e) => { setStartDate(e.target.value) }}
               className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl px-3 py-2.5 text-slate-900 outline-none"
             />
           </div>
@@ -332,7 +323,7 @@ export default function PeteRecordPage() {
             <input
               type="date"
               value={endDate}
-              onChange={(e) => { setEndDate(e.target.value); setPage(1); }}
+              onChange={(e) => { setEndDate(e.target.value) }}
               className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl px-3 py-2.5 text-slate-900 outline-none"
             />
           </div>
@@ -341,7 +332,7 @@ export default function PeteRecordPage() {
           <div>
             <select
               value={department}
-              onChange={(e) => { setDepartment(e.target.value); setPage(1); }}
+              onChange={(e) => { setDepartment(e.target.value) }}
               className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl px-3 py-2.5 text-slate-900 outline-none"
             >
               <option value="All">All Departments</option>
@@ -355,7 +346,7 @@ export default function PeteRecordPage() {
           <div>
             <select
               value={groupHead}
-              onChange={(e) => { setGroupHead(e.target.value); setPage(1); }}
+              onChange={(e) => { setGroupHead(e.target.value) }}
               className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl px-3 py-2.5 text-slate-900 outline-none"
             >
               <option value="All">All Group Heads</option>
@@ -369,7 +360,7 @@ export default function PeteRecordPage() {
           <div>
             <select
               value={firmNameFilter}
-              onChange={(e) => { setFirmNameFilter(e.target.value); setPage(1); }}
+              onChange={(e) => { setFirmNameFilter(e.target.value) }}
               className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl px-3 py-2.5 text-slate-900 outline-none"
             >
               <option value="All">All Firms</option>
@@ -383,7 +374,7 @@ export default function PeteRecordPage() {
           <div>
             <select
               value={userNameFilter}
-              onChange={(e) => { setUserNameFilter(e.target.value); setPage(1); }}
+              onChange={(e) => { setUserNameFilter(e.target.value) }}
               className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl px-3 py-2.5 text-slate-900 outline-none"
             >
               <option value="All">All Users</option>
@@ -469,7 +460,7 @@ export default function PeteRecordPage() {
                   </td>
                 </tr>
               ) : displayEntries.length > 0 ? (
-                displayEntries.map((entry) => {
+                pager.pageItems.map((entry) => {
                   const isCredit = entry.creditAmount > 0;
                   return (
                     <tr
@@ -570,33 +561,7 @@ export default function PeteRecordPage() {
           </table>
         </div>
 
-        {/* PAGINATION FOOTER */}
-        <div className="bg-slate-50 px-4 py-3 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-3">
-          <span>
-            Showing <span className="font-semibold text-slate-900">{entries.length}</span> of{' '}
-            <span className="font-semibold text-slate-900">{totalCount}</span> entries
-          </span>
-
-          <div className="flex items-center space-x-2">
-            <button
-              onClick={() => setPage(p => Math.max(1, p - 1))}
-              disabled={page <= 1}
-              className="p-1.5 rounded-lg border border-slate-200 bg-white disabled:opacity-40 hover:bg-slate-100 shadow-sm"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <span className="px-2">
-              Page <span className="font-semibold text-slate-900">{page}</span> of {totalPages}
-            </span>
-            <button
-              onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-              disabled={page >= totalPages}
-              className="p-1.5 rounded-lg border border-slate-200 bg-white disabled:opacity-40 hover:bg-slate-100 shadow-sm"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+        <Pagination pager={pager} />
       </div>
 
       {/* DETAIL VIEW MODAL */}
