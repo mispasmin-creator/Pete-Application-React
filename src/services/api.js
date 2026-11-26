@@ -681,7 +681,8 @@ export const api = {
     const submittedAt = new Date().toLocaleString('en-IN');
 
     // Exact Header Order for FMS sheet specified by user:
-    // 0: Timestamp | 1: Name | 2: Date | 3: Department | 4: Debit Amount (Outgoing) | 5: Credit Amount (Incoming) | 6: Group Head | 7: Firm Name | 8: Reason | 9: Name Of The Person Amount Given | 10: Photo | 11: Planned 1
+    // 0: Timestamp | 1: Name | 2: Date | 3: Department | 4: Debit Amount (Outgoing) | 5: Credit Amount (Incoming) | 6: Group Head | 7: Firm Name | 8: Reason | 9: Name Of The Person Amount Given | 10: Photo
+    // Planned 1 (Col L) & Delay columns are left untouched so manual/sheet formulas remain safe.
     const rowData = [
       submittedAt,                                           // 0: Timestamp
       payload.name || "",                                    // 1: Name
@@ -693,8 +694,7 @@ export const api = {
       payload.firmName || "",                                // 7: Firm Name
       payload.reason || "",                                  // 8: Reason
       payload.personName || "",                              // 9: Name Of The Person Amount Given
-      photoUrlStr,                                           // 10: Photo (Google Drive Link)
-      submittedAt                                            // 11: Planned 1 (entry becomes available to HOD)
+      photoUrlStr                                            // 10: Photo (Google Drive Link)
     ];
 
     await postGeneric("insert", "FMS", { rowData: JSON.stringify(rowData) });
@@ -771,12 +771,11 @@ export const api = {
       // Index 12 (Col M): Actual 1
       // Index 14 (Col O): Status ("Approved" / "Rejected")
       // Index 15 (Col P): Remark 1
-      // Index 16 (Col Q): Planned 2 (approved entry becomes available to Tally)
-      const rowData = new Array(17).fill('');
+      // Planned 1 (Col L), Delay 1 (Col N), Planned 2 (Col Q), Delay 2 (Col S) are left untouched for sheet formulas.
+      const rowData = new Array(16).fill('');
       rowData[12] = actual1;
       rowData[14] = status;
       rowData[15] = remark1;
-      if (status === 'Approved') rowData[16] = actual1;
 
       await postGeneric("update", "FMS", { rowIndex: targetRowIndex, rowData: JSON.stringify(rowData) });
     }

@@ -135,6 +135,44 @@ function fetchSheetData(sheetName) {
     }
 }
 
+// Identify 0-based column indices reserved for manual/sheet formulas (Planned / Delay)
+// so inserts and updates never overwrite or collide with them.
+function getProtectedFormulaColumns(sheet, sheetName, colCount) {
+    var protectedCols = {};
+
+    // Known 0-based Planned/Delay columns in FMS:
+    // 11 (Col L): Planned 1, 13 (Col N): Delay 1, 16 (Col Q): Planned 2, 18 (Col S): Delay 2
+    if (sheetName === "FMS") {
+        protectedCols[11] = true;
+        protectedCols[13] = true;
+        protectedCols[16] = true;
+        protectedCols[18] = true;
+    }
+
+    var lastRow = sheet.getLastRow();
+    var lastCol = Math.max(colCount || 0, sheet.getLastColumn());
+    if (lastRow > 0 && lastCol > 0) {
+        var scanRows = Math.min(lastRow, 15);
+        var topRows = sheet.getRange(1, 1, scanRows, lastCol).getValues();
+        var headerRow = topRows[0];
+        for (var r = 0; r < topRows.length; r++) {
+            var rowStr = topRows[r].join(" ").toLowerCase();
+            if (rowStr.indexOf("date") !== -1 || rowStr.indexOf("firm") !== -1 || rowStr.indexOf("debit") !== -1 || rowStr.indexOf("reason") !== -1) {
+                headerRow = topRows[r];
+                break;
+            }
+        }
+        for (var c = 0; c < headerRow.length; c++) {
+            var cellText = headerRow[c] ? String(headerRow[c]).toLowerCase().trim() : "";
+            if (/\b(planned|delay)\b/.test(cellText) || /^(planned|delay)\s*\d*$/.test(cellText)) {
+                protectedCols[c] = true;
+            }
+        }
+    }
+
+    return protectedCols;
+}
+
 function doPost(e) {
     try {
         var params = e.parameter || {};
@@ -166,15 +204,34 @@ function doPost(e) {
         // ============== OPTIMIZED INSERT ==============
         if (action === 'insert') {
             var rowData = JSON.parse(params.rowData);
+            var protectedCols = getProtectedFormulaColumns(sheet, sheetName, rowData.length);
 
-            // Use appendRow for single row - it's optimized internally
-            sheet.appendRow(rowData);
+            // Never write into Planned / Delay columns so manual or array formulas stay safe
+            var hasInteriorProtected = false;
+            for (var i = 0; i < rowData.length; i++) {
+                if (protectedCols[i]) {
+                    rowData[i] = '';
+                }
+            }
+            while (rowData.length > 0 && (rowData[rowData.length - 1] === '' || rowData[rowData.length - 1] === null || rowData[rowData.length - 1] === undefined)) {
+                rowData.pop();
+            }
+            for (var k = 0; k < rowData.length; k++) {
+                if (protectedCols[k]) {
+                    hasInteriorProtected = true;
+                    break;
+                }
+            }
 
-            // Every FMS entry is immediately planned for HOD review. Older
-            // rows relied on a sheet formula that was not copied by appendRow.
-            if (sheetName === "FMS" && !rowData[11]) {
-                var appendedRow = sheet.getLastRow();
-                sheet.getRange(appendedRow, 12).setValue(rowData[0] || new Date());
+            if (hasInteriorProtected) {
+                var targetRow = sheet.getLastRow() + 1;
+                for (var c = 0; c < rowData.length; c++) {
+                    if (!protectedCols[c] && rowData[c] !== '' && rowData[c] !== null && rowData[c] !== undefined) {
+                        sheet.getRange(targetRow, c + 1).setValue(rowData[c]);
+                    }
+                }
+            } else if (rowData.length > 0) {
+                sheet.appendRow(rowData);
             }
 
             // Flush to ensure immediate write
@@ -192,13 +249,14 @@ function doPost(e) {
                 throw new Error("Invalid row index for update");
             }
 
+            var protectedCols = getProtectedFormulaColumns(sheet, sheetName, rowData.length);
             var range = sheet.getRange(rowIndex, 1, 1, rowData.length);
             var existingFormulas = range.getFormulas()[0];
 
-            // Only write cells that have a new value, and never touch a cell
-            // that already holds a formula (e.g. Planned 1 / Planned 2 / Delay columns)
+            // Only write cells that have a new value, and never touch Planned / Delay
+            // columns or any cell that already holds a formula
             for (var i = 0; i < rowData.length; i++) {
-                if (rowData[i] !== '' && rowData[i] !== undefined && !existingFormulas[i]) {
+                if (rowData[i] !== '' && rowData[i] !== undefined && !existingFormulas[i] && !protectedCols[i]) {
                     sheet.getRange(rowIndex, i + 1).setValue(rowData[i]);
                 }
             }
@@ -218,7 +276,13 @@ function doPost(e) {
                 throw new Error("Invalid row or column index for update");
             }
 
-            sheet.getRange(rowIndex, columnIndex).setValue(value);
+            var protectedCols = getProtectedFormulaColumns(sheet, sheetName, columnIndex);
+            var targetCell = sheet.getRange(rowIndex, columnIndex);
+            if (protectedCols[columnIndex - 1] || targetCell.getFormula()) {
+                return jsonError("Cannot modify protected Planned/Delay or formula column");
+            }
+
+            targetCell.setValue(value);
             SpreadsheetApp.flush();
 
             return jsonSuccess("Cell updated successfully");
