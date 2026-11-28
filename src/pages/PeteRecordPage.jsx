@@ -22,6 +22,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { toViewUrl } from '../utils/driveUrl';
+import { formatMDY } from '../utils/dateFormat';
 import Pagination, { usePagination } from '../components/Pagination';
 
 // Hardcoded options removed. Data is now fetched dynamically from the Master sheet.
@@ -131,7 +132,7 @@ export default function PeteRecordPage() {
       `"${e.ptNo || ''}"`,
       `"${e.timestamp}"`,
       `"${e.createdBy}"`,
-      `"${e.date}"`,
+      `"${formatMDY(e.date)}"`,
       `"${e.department}"`,
       e.debitAmount || 0,
       e.creditAmount || 0,
@@ -481,7 +482,7 @@ export default function PeteRecordPage() {
                         <p className="text-[10px] text-slate-400 mt-0.5">{entry.personName || ''}</p>
                       </td>
                       <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap align-middle">
-                        {entry.date || '-'}
+                        {formatMDY(entry.date)}
                       </td>
                       <td className="py-3.5 px-4 text-right font-bold text-rose-500 whitespace-nowrap align-middle tabular-nums">
                         {entry.debitAmount > 0 ? formatCurrency(entry.debitAmount) : '-'}
@@ -578,7 +579,7 @@ export default function PeteRecordPage() {
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <div><span className="text-slate-500">Date:</span> <p className="font-semibold text-slate-900">{viewEntry.date}</p></div>
+              <div><span className="text-slate-500">Date:</span> <p className="font-semibold text-slate-900">{formatMDY(viewEntry.date)}</p></div>
               <div><span className="text-slate-500">Department:</span> <p className="font-semibold text-slate-900">{viewEntry.department}</p></div>
               <div><span className="text-slate-500">Group Head:</span> <p className="font-semibold text-slate-900">{viewEntry.groupHead}</p></div>
               <div><span className="text-slate-500">Person Name:</span> <p className="font-semibold text-slate-900">{viewEntry.personName}</p></div>

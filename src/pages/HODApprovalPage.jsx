@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ShieldCheck, CheckCircle, AlertCircle, RefreshCw, Check, X, Clock, History, Eye, FileText, ExternalLink, Search, Filter } from 'lucide-react';
 import { api } from '../services/api';
 import { toViewUrl } from '../utils/driveUrl';
+import { formatMDY } from '../utils/dateFormat';
 import Pagination, { usePagination } from '../components/Pagination';
 
 export default function HODApprovalPage() {
@@ -303,7 +304,7 @@ export default function HODApprovalPage() {
                           <p className="text-[10px] text-slate-400 mt-0.5">{entry.personName || ''}</p>
                         </td>
                         <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap align-middle">
-                          {entry.date || '-'}
+                          {formatMDY(entry.date)}
                         </td>
                         <td className="py-3.5 px-4 text-right font-bold text-rose-500 whitespace-nowrap align-middle tabular-nums">
                           {entry.debitAmount > 0 ? formatCurrency(entry.debitAmount) : '-'}
@@ -438,7 +439,7 @@ export default function HODApprovalPage() {
                         <p className="text-[10px] text-slate-400 mt-0.5">{entry.personName || ''}</p>
                       </td>
                       <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap align-middle">
-                        {entry.date || '-'}
+                        {formatMDY(entry.date)}
                       </td>
                       <td className="py-3.5 px-4 text-right font-bold text-rose-500 whitespace-nowrap align-middle tabular-nums">
                         {entry.debitAmount > 0 ? formatCurrency(entry.debitAmount) : '-'}
@@ -549,7 +550,7 @@ export default function HODApprovalPage() {
             <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-4 rounded-xl border border-slate-200">
               <div><span className="text-slate-500 font-medium">PT No:</span> <p className="font-bold text-emerald-700 mt-0.5">{selectedEntry.ptNo || '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Firm Name:</span> <p className="font-bold text-slate-900 mt-0.5">{selectedEntry.firmName || '-'}</p></div>
-              <div><span className="text-slate-500 font-medium">Date:</span> <p className="font-bold text-slate-900 mt-0.5">{selectedEntry.date || '-'}</p></div>
+              <div><span className="text-slate-500 font-medium">Date:</span> <p className="font-bold text-slate-900 mt-0.5">{formatMDY(selectedEntry.date)}</p></div>
               <div><span className="text-slate-500 font-medium">Debit Amount (Out):</span> <p className="font-extrabold text-rose-500 mt-0.5">{selectedEntry.debitAmount > 0 ? formatCurrency(selectedEntry.debitAmount) : '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Credit Amount (In):</span> <p className="font-extrabold text-emerald-600 mt-0.5">{selectedEntry.creditAmount > 0 ? formatCurrency(selectedEntry.creditAmount) : '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Group Head:</span> <p className="font-semibold text-slate-900 mt-0.5">{selectedEntry.groupHead || '-'}</p></div>

@@ -32,6 +32,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { toViewUrl } from '../utils/driveUrl';
+import { formatMDY } from '../utils/dateFormat';
 
 const BAR_COLORS = ['#10b981', '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#64748b'];
 
@@ -112,7 +113,7 @@ export default function DashboardPage() {
     const headers = ['PT No', 'Date', 'Firm Name', 'Debit (Out)', 'Credit (In)', 'Running Balance', 'Group Head', 'Reason', 'Person Name', 'HOD Status', 'Tally Status'];
     const rows = recentEntries.map(e => [
       e.ptNo || '',
-      e.date || '',
+      formatMDY(e.date),
       `"${(e.firmName || '').replace(/"/g, '""')}"`,
       e.debitAmount || 0,
       e.creditAmount || 0,
@@ -436,7 +437,7 @@ export default function DashboardPage() {
                         {entry.ptNo || '-'}
                       </td>
                       <td className="py-3 px-3 font-medium text-slate-700 whitespace-nowrap align-middle">
-                        {entry.date}
+                        {formatMDY(entry.date)}
                       </td>
                       <td className="py-3 px-3 font-bold text-slate-900 whitespace-nowrap align-middle">
                         {entry.firmName || '-'}
@@ -517,7 +518,7 @@ export default function DashboardPage() {
             <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-4 rounded-xl border border-slate-200">
               <div><span className="text-slate-500 font-medium">PT No:</span> <p className="font-bold text-emerald-700 mt-0.5">{selectedEntry.ptNo || '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Firm Name:</span> <p className="font-bold text-slate-900 mt-0.5">{selectedEntry.firmName || '-'}</p></div>
-              <div><span className="text-slate-500 font-medium">Date:</span> <p className="font-bold text-slate-900 mt-0.5">{selectedEntry.date || '-'}</p></div>
+              <div><span className="text-slate-500 font-medium">Date:</span> <p className="font-bold text-slate-900 mt-0.5">{formatMDY(selectedEntry.date)}</p></div>
               <div><span className="text-slate-500 font-medium">Debit (Out):</span> <p className="font-extrabold text-rose-500 mt-0.5">{selectedEntry.debitAmount > 0 ? formatCurrency(selectedEntry.debitAmount) : '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Credit (In):</span> <p className="font-extrabold text-emerald-600 mt-0.5">{selectedEntry.creditAmount > 0 ? formatCurrency(selectedEntry.creditAmount) : '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Group Head:</span> <p className="font-semibold text-slate-900 mt-0.5">{selectedEntry.groupHead || '-'}</p></div>

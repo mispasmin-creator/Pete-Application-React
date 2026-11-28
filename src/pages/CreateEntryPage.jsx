@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
+import DateInputMDY from '../components/DateInputMDY';
 
 // Hardcoded options removed. Data is now fetched dynamically from the Master sheet.
 
@@ -27,7 +28,8 @@ export default function CreateEntryPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
   const [entryType, setEntryType] = useState('');
   const [date, setDate] = useState(todayStr);
@@ -327,11 +329,10 @@ export default function CreateEntryPage() {
               <Calendar className="w-3.5 h-3.5 text-emerald-500" />
               <span>Date *</span>
             </label>
-            <input
-              type="date"
+            <DateInputMDY
               required
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              onChange={setDate}
               className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded-xl px-4 py-3 text-sm text-slate-900 outline-none transition-all"
             />
           </div>

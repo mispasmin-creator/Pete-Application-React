@@ -357,6 +357,15 @@ function formatDisplayDate(val) {
     return `${dd}-${mm}-${yyyy} ${hh}:${min}:${ss}`;
   }
 
+  // Sheet Date cells arrive as UTC ISO timestamps; read them in local time so
+  // an IST midnight date doesn't slip back to the previous day
+  if (/^\d{4}-\d{2}-\d{2}T/.test(str)) {
+    const d = new Date(str);
+    if (!isNaN(d)) {
+      return `${String(d.getDate()).padStart(2, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${d.getFullYear()}`;
+    }
+  }
+
   // Handle ISO date format YYYY-MM-DD
   if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
     const parts = str.split("T")[0].split("-");
