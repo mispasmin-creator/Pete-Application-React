@@ -114,6 +114,7 @@ export default function TallyEntryPage() {
   const filteredList = currentList.filter(e => {
     const s = search.toLowerCase();
     const matchesSearch = !s || (
+      (e.ptNo && e.ptNo.toLowerCase().includes(s)) ||
       (e.firmName && e.firmName.toLowerCase().includes(s)) ||
       (e.reason && e.reason.toLowerCase().includes(s)) ||
       (e.groupHead && e.groupHead.toLowerCase().includes(s)) ||
@@ -260,24 +261,25 @@ export default function TallyEntryPage() {
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-20 bg-slate-100 shadow-sm">
               <tr className="border-b border-slate-200 text-[11px] font-bold text-slate-700 uppercase tracking-wider">
-                <th className="py-3.5 px-4 bg-slate-100">Firm Name</th>
-                <th className="py-3.5 px-4 bg-slate-100">Name (User / Person)</th>
-                <th className="py-3.5 px-4 bg-slate-100">Date</th>
-                <th className="py-3.5 px-4 text-right bg-slate-100">Debit (Out)</th>
-                <th className="py-3.5 px-4 text-right bg-slate-100">Credit (In)</th>
-                <th className="py-3.5 px-4 bg-slate-100">Reason / Description</th>
-                <th className="py-3.5 px-4 bg-slate-100">Group Head</th>
-                <th className="py-3.5 px-4 text-center bg-slate-100">Receipt</th>
-                <th className="py-3.5 px-4 text-right bg-slate-100">Balance</th>
-                <th className="py-3.5 px-4 bg-slate-100">HOD Remark</th>
-                {activeTab === 'history' && <th className="py-3.5 px-4 bg-slate-100">Tally Voucher/Remark</th>}
-                <th className="py-3.5 px-4 text-center bg-slate-100">Action</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">PT No</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Firm Name</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Name (User / Person)</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Date</th>
+                <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Debit (Out)</th>
+                <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Credit (In)</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Reason / Description</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Group Head</th>
+                <th className="py-3.5 px-4 text-center bg-slate-100 whitespace-nowrap align-middle">Receipt</th>
+                <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Balance</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">HOD Remark</th>
+                {activeTab === 'history' && <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Tally Voucher/Remark</th>}
+                <th className="py-3.5 px-4 text-center bg-slate-100 whitespace-nowrap align-middle">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
               {loading ? (
                 <tr>
-                  <td colSpan={12} className="py-12 text-center text-slate-500">
+                  <td colSpan={13} className="py-12 text-center text-slate-500 align-middle">
                     <div className="inline-flex items-center space-x-2">
                       <div className="w-4 h-4 border-2 border-teal-500/30 border-t-teal-500 rounded-full animate-spin" />
                       <span>Loading entries...</span>
@@ -287,29 +289,32 @@ export default function TallyEntryPage() {
               ) : filteredList.length > 0 ? (
                 pager.pageItems.map((entry) => (
                   <tr key={entry.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="py-3.5 px-4 font-bold text-slate-900 whitespace-nowrap">
+                    <td className="py-3.5 px-4 font-bold text-emerald-700 whitespace-nowrap align-middle">
+                      {entry.ptNo || '-'}
+                    </td>
+                    <td className="py-3.5 px-4 font-bold text-slate-900 whitespace-nowrap align-middle">
                       {entry.firmName || '-'}
                     </td>
-                    <td className="py-3.5 px-4 whitespace-nowrap">
+                    <td className="py-3.5 px-4 whitespace-nowrap align-middle">
                       <p className="font-semibold text-slate-900 text-xs">{entry.name || '-'}</p>
                       <p className="text-[10px] text-slate-400 mt-0.5">{entry.personName || ''}</p>
                     </td>
-                    <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap">
+                    <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap align-middle">
                       {entry.date || '-'}
                     </td>
-                    <td className="py-3.5 px-4 text-right font-bold text-rose-500 whitespace-nowrap">
+                    <td className="py-3.5 px-4 text-right font-bold text-rose-500 whitespace-nowrap align-middle tabular-nums">
                       {entry.debitAmount > 0 ? formatCurrency(entry.debitAmount) : '-'}
                     </td>
-                    <td className="py-3.5 px-4 text-right font-bold text-emerald-500 whitespace-nowrap">
+                    <td className="py-3.5 px-4 text-right font-bold text-emerald-500 whitespace-nowrap align-middle tabular-nums">
                       {entry.creditAmount > 0 ? formatCurrency(entry.creditAmount) : '-'}
                     </td>
-                    <td className="py-3.5 px-4 text-slate-700 max-w-xs truncate">
+                    <td className="py-3.5 px-4 text-slate-700 max-w-xs truncate align-middle">
                       {entry.reason || '-'}
                     </td>
-                    <td className="py-3.5 px-4 font-semibold text-slate-700 whitespace-nowrap">
+                    <td className="py-3.5 px-4 font-semibold text-slate-700 whitespace-nowrap align-middle">
                       {entry.groupHead || '-'}
                     </td>
-                    <td className="py-3.5 px-4 text-center">
+                    <td className="py-3.5 px-4 text-center align-middle">
                       {(() => {
                         if (!entry.photoUrl) return <span className="text-slate-400">-</span>;
                         const firstUrl = toViewUrl(entry.photoUrl.split(',')[0].trim());
@@ -359,18 +364,18 @@ export default function TallyEntryPage() {
                         );
                       })()}
                     </td>
-                    <td className="py-3.5 px-4 text-right font-medium text-slate-700 whitespace-nowrap">
+                    <td className="py-3.5 px-4 text-right font-medium text-slate-700 whitespace-nowrap align-middle tabular-nums">
                       {formatCurrency(entry.runningBalance)}
                     </td>
-                    <td className="py-3.5 px-4 text-slate-600 max-w-xs truncate">
+                    <td className="py-3.5 px-4 text-slate-600 max-w-xs truncate align-middle">
                       {entry.remark1 || entry.remarks || '-'}
                     </td>
                     {activeTab === 'history' && (
-                      <td className="py-3.5 px-4 text-slate-700 font-semibold max-w-xs truncate">
+                      <td className="py-3.5 px-4 text-slate-700 font-semibold max-w-xs truncate align-middle">
                         {entry.remark2 || 'Verified'}
                       </td>
                     )}
-                    <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                    <td className="py-3.5 px-4 text-center whitespace-nowrap align-middle">
                       {activeTab === 'pending' ? (
                         <button
                           onClick={() => {
@@ -392,7 +397,7 @@ export default function TallyEntryPage() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={12} className="py-12 text-center text-slate-400 text-xs">
+                  <td colSpan={13} className="py-12 text-center text-slate-400 text-xs align-middle">
                     No entries found in {activeTab === 'pending' ? 'Pending Tally Verification' : 'Verification History'}.
                   </td>
                 </tr>
@@ -417,6 +422,7 @@ export default function TallyEntryPage() {
 
             {/* ENTRY DETAILS GRID */}
             <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-4 rounded-xl border border-slate-200">
+              <div><span className="text-slate-500 font-medium">PT No:</span> <p className="font-bold text-emerald-700 mt-0.5">{selectedEntry.ptNo || '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Firm Name:</span> <p className="font-bold text-slate-900 mt-0.5">{selectedEntry.firmName || '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Date:</span> <p className="font-bold text-slate-900 mt-0.5">{selectedEntry.date || '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Debit Amount (Out):</span> <p className="font-extrabold text-rose-500 mt-0.5">{selectedEntry.debitAmount > 0 ? formatCurrency(selectedEntry.debitAmount) : '-'}</p></div>

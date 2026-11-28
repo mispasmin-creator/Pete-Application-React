@@ -162,6 +162,7 @@ function mapRowsToEntries(rows) {
   let photoIdx = cleanHeaders.findIndex(h => h.includes("photo") || h.includes("image"));
   let balIdx = cleanHeaders.findIndex(h => h.includes("balance") || h.includes("running"));
   let remarkIdx = cleanHeaders.findIndex(h => h.includes("remark"));
+  let ptIdx = cleanHeaders.findIndex(h => h === "ptno");
 
   // Fallbacks if exact headers missing matching exact sheet order
   if (tsIdx === -1) tsIdx = 0;
@@ -175,6 +176,7 @@ function mapRowsToEntries(rows) {
   if (reasonIdx === -1) reasonIdx = 8;
   if (personIdx === -1) personIdx = 9;
   if (photoIdx === -1) photoIdx = 10;
+  if (ptIdx === -1) ptIdx = 20; // Column U: PT No
 
   const entries = [];
   for (let i = headerIdx + 1; i < rows.length; i++) {
@@ -183,6 +185,7 @@ function mapRowsToEntries(rows) {
 
     entries.push({
       id: "PETE-" + (i + 1000),
+      ptNo: row[ptIdx] ? row[ptIdx].toString().trim() : "",
       timestamp: row[tsIdx] ? row[tsIdx].toString() : "",
       name: row[nameIdx] ? row[nameIdx].toString() : "",
       date: formatDisplayDate(row[dateIdx]),
@@ -515,7 +518,8 @@ export const api = {
         (e.personName && e.personName.toLowerCase().includes(s)) ||
         (e.groupHead && e.groupHead.toLowerCase().includes(s)) ||
         (e.department && e.department.toLowerCase().includes(s)) ||
-        (e.id && e.id.toLowerCase().includes(s))
+        (e.id && e.id.toLowerCase().includes(s)) ||
+        (e.ptNo && e.ptNo.toLowerCase().includes(s))
       );
     }
 
@@ -697,10 +701,13 @@ export const api = {
       photoUrlStr                                            // 10: Photo (Google Drive Link)
     ];
 
-    await postGeneric("insert", "FMS", { rowData: JSON.stringify(rowData) });
+    // Apps Script assigns the sequential PT No (column U) and returns it
+    const insertRes = await postGeneric("insert", "FMS", { rowData: JSON.stringify(rowData) });
+    const ptNo = (insertRes && insertRes.ptNo) || "";
 
     const entry = {
       id,
+      ptNo,
       timestamp: rowData[0],
       firmName: rowData[1],
       date: rowData[2],
@@ -719,7 +726,7 @@ export const api = {
 
     entries.push(entry);
     setLocal(MOCK_STORAGE_KEY_ENTRIES, entries);
-    return { success: true, id, balance: newRunningBalance, entry };
+    return { success: true, id, ptNo, balance: newRunningBalance, entry };
   },
 
   updateEntry: async (payload) => {

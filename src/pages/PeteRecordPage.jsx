@@ -126,9 +126,9 @@ export default function PeteRecordPage() {
   const handleExportCSV = () => {
     if (!entries.length) return;
 
-    const headers = ['ID', 'Timestamp', 'Created By', 'Date', 'Department', 'Debit Amount', 'Credit Amount', 'Group Head', 'Reason', 'Person Name', 'Running Balance'];
+    const headers = ['PT No', 'Timestamp', 'Created By', 'Date', 'Department', 'Debit Amount', 'Credit Amount', 'Group Head', 'Reason', 'Person Name', 'Running Balance'];
     const rows = entries.map(e => [
-      `"${e.id}"`,
+      `"${e.ptNo || ''}"`,
       `"${e.timestamp}"`,
       `"${e.createdBy}"`,
       `"${e.date}"`,
@@ -437,22 +437,23 @@ export default function PeteRecordPage() {
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-20 bg-slate-100 shadow-sm">
               <tr className="border-b border-slate-200 text-[11px] font-bold text-slate-700 uppercase tracking-wider">
-                <th className="py-3.5 px-4 bg-slate-100">Firm Name</th>
-                <th className="py-3.5 px-4 bg-slate-100">Name (User / Person)</th>
-                <th className="py-3.5 px-4 bg-slate-100">Date</th>
-                <th className="py-3.5 px-4 text-right bg-slate-100">Debit (Out)</th>
-                <th className="py-3.5 px-4 text-right bg-slate-100">Credit (In)</th>
-                <th className="py-3.5 px-4 bg-slate-100">Reason</th>
-                <th className="py-3.5 px-4 bg-slate-100">Group Head</th>
-                <th className="py-3.5 px-4 text-center bg-slate-100">Photo</th>
-                <th className="py-3.5 px-4 text-right bg-slate-100">Running Balance</th>
-                <th className="py-3.5 px-4 bg-slate-100">Remark</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">PT No</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Firm Name</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Name (User / Person)</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Date</th>
+                <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Debit (Out)</th>
+                <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Credit (In)</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Reason</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Group Head</th>
+                <th className="py-3.5 px-4 text-center bg-slate-100 whitespace-nowrap align-middle">Photo</th>
+                <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Running Balance</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Remark</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
               {loading ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-slate-500">
+                  <td colSpan={11} className="py-12 text-center text-slate-500 align-middle">
                     <div className="inline-flex items-center space-x-2">
                       <div className="w-4 h-4 border-2 border-emerald-500/30 border-t-emerald-500 rounded-full animate-spin" />
                       <span>Loading records from Google Sheets...</span>
@@ -469,29 +470,32 @@ export default function PeteRecordPage() {
                         isCredit ? 'hover:bg-emerald-50/40' : 'hover:bg-rose-50/40'
                       }`}
                     >
-                      <td className="py-3.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
+                      <td className="py-3.5 px-4 font-semibold text-emerald-700 whitespace-nowrap align-middle">
+                        {entry.ptNo || '-'}
+                      </td>
+                      <td className="py-3.5 px-4 font-semibold text-slate-900 whitespace-nowrap align-middle">
                         {entry.firmName || '-'}
                       </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap">
+                      <td className="py-3.5 px-4 whitespace-nowrap align-middle">
                         <p className="font-semibold text-slate-900 text-xs">{entry.name || '-'}</p>
                         <p className="text-[10px] text-slate-400 mt-0.5">{entry.personName || ''}</p>
                       </td>
-                      <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap">
+                      <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap align-middle">
                         {entry.date || '-'}
                       </td>
-                      <td className="py-3.5 px-4 text-right font-bold text-rose-500 whitespace-nowrap">
+                      <td className="py-3.5 px-4 text-right font-bold text-rose-500 whitespace-nowrap align-middle tabular-nums">
                         {entry.debitAmount > 0 ? formatCurrency(entry.debitAmount) : '-'}
                       </td>
-                      <td className="py-3.5 px-4 text-right font-bold text-emerald-500 whitespace-nowrap">
+                      <td className="py-3.5 px-4 text-right font-bold text-emerald-500 whitespace-nowrap align-middle tabular-nums">
                         {entry.creditAmount > 0 ? formatCurrency(entry.creditAmount) : '-'}
                       </td>
-                      <td className="py-3.5 px-4 text-slate-700 max-w-xs truncate">
+                      <td className="py-3.5 px-4 text-slate-700 max-w-xs truncate align-middle">
                         {entry.reason || '-'}
                       </td>
-                      <td className="py-3.5 px-4 font-semibold text-slate-700 whitespace-nowrap">
+                      <td className="py-3.5 px-4 font-semibold text-slate-700 whitespace-nowrap align-middle">
                         {entry.groupHead || '-'}
                       </td>
-                      <td className="py-3.5 px-4 text-center">
+                      <td className="py-3.5 px-4 text-center align-middle">
                         {(() => {
                           if (!entry.photoUrl) return <span className="text-slate-400">-</span>;
                           const firstUrl = toViewUrl(entry.photoUrl.split(',')[0].trim());
@@ -541,10 +545,10 @@ export default function PeteRecordPage() {
                           );
                         })()}
                       </td>
-                      <td className="py-3.5 px-4 text-right font-medium text-slate-700 whitespace-nowrap">
+                      <td className="py-3.5 px-4 text-right font-medium text-slate-700 whitespace-nowrap align-middle tabular-nums">
                         {formatCurrency(entry.runningBalance)}
                       </td>
-                      <td className="py-3.5 px-4 text-slate-500 max-w-xs truncate">
+                      <td className="py-3.5 px-4 text-slate-500 max-w-xs truncate align-middle">
                         {entry.remarks || '-'}
                       </td>
                     </tr>
@@ -552,7 +556,7 @@ export default function PeteRecordPage() {
                 })
               ) : (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-slate-500 text-xs">
+                  <td colSpan={11} className="py-12 text-center text-slate-500 text-xs align-middle">
                     No transactions match the selected criteria.
                   </td>
                 </tr>
@@ -569,7 +573,7 @@ export default function PeteRecordPage() {
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-slate-900/50 backdrop-blur-md overflow-y-auto animate-fade-in">
           <div className="bg-white border border-slate-200 w-full max-w-lg md:max-w-2xl rounded-2xl p-6 md:p-8 shadow-2xl space-y-4 my-auto max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h3 className="text-base font-bold text-slate-900">Entry Details ({viewEntry.id})</h3>
+              <h3 className="text-base font-bold text-slate-900">Entry Details ({viewEntry.ptNo || viewEntry.id})</h3>
               <button onClick={() => setViewEntry(null)} className="text-slate-400 hover:text-slate-900">✕</button>
             </div>
 

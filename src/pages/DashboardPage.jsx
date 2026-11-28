@@ -109,9 +109,9 @@ export default function DashboardPage() {
       return;
     }
 
-    const headers = ['ID', 'Date', 'Firm Name', 'Debit (Out)', 'Credit (In)', 'Running Balance', 'Group Head', 'Reason', 'Person Name', 'HOD Status', 'Tally Status'];
+    const headers = ['PT No', 'Date', 'Firm Name', 'Debit (Out)', 'Credit (In)', 'Running Balance', 'Group Head', 'Reason', 'Person Name', 'HOD Status', 'Tally Status'];
     const rows = recentEntries.map(e => [
-      e.id || '',
+      e.ptNo || '',
       e.date || '',
       `"${(e.firmName || '').replace(/"/g, '""')}"`,
       e.debitAmount || 0,
@@ -407,16 +407,17 @@ export default function DashboardPage() {
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-20 bg-slate-100 shadow-sm">
               <tr className="border-b border-slate-200 text-[11px] font-bold text-slate-700 uppercase tracking-wider">
-                <th className="py-3 px-3 bg-slate-100">Date</th>
-                <th className="py-3 px-3 bg-slate-100">Firm Name</th>
-                <th className="py-3 px-3 bg-slate-100">Group Head</th>
-                <th className="py-3 px-3 bg-slate-100">Person / Reason</th>
-                <th className="py-3 px-3 text-right bg-slate-100">Debit (Out)</th>
-                <th className="py-3 px-3 text-right bg-slate-100">Credit (In)</th>
-                <th className="py-3 px-3 text-right bg-slate-100">Balance</th>
-                <th className="py-3 px-3 text-center bg-slate-100">HOD Status</th>
-                <th className="py-3 px-3 text-center bg-slate-100">Tally Status</th>
-                <th className="py-3 px-3 text-center bg-slate-100">Action</th>
+                <th className="py-3 px-3 bg-slate-100 whitespace-nowrap align-middle">PT No</th>
+                <th className="py-3 px-3 bg-slate-100 whitespace-nowrap align-middle">Date</th>
+                <th className="py-3 px-3 bg-slate-100 whitespace-nowrap align-middle">Firm Name</th>
+                <th className="py-3 px-3 bg-slate-100 whitespace-nowrap align-middle">Group Head</th>
+                <th className="py-3 px-3 bg-slate-100 whitespace-nowrap align-middle">Person / Reason</th>
+                <th className="py-3 px-3 text-right bg-slate-100 whitespace-nowrap align-middle">Debit (Out)</th>
+                <th className="py-3 px-3 text-right bg-slate-100 whitespace-nowrap align-middle">Credit (In)</th>
+                <th className="py-3 px-3 text-right bg-slate-100 whitespace-nowrap align-middle">Balance</th>
+                <th className="py-3 px-3 text-center bg-slate-100 whitespace-nowrap align-middle">HOD Status</th>
+                <th className="py-3 px-3 text-center bg-slate-100 whitespace-nowrap align-middle">Tally Status</th>
+                <th className="py-3 px-3 text-center bg-slate-100 whitespace-nowrap align-middle">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
@@ -431,42 +432,45 @@ export default function DashboardPage() {
                       className="hover:bg-slate-50 transition-colors cursor-pointer"
                       onClick={() => setSelectedEntry(entry)}
                     >
-                      <td className="py-3 px-3 font-medium text-slate-700 whitespace-nowrap">
+                      <td className="py-3 px-3 font-bold text-emerald-700 whitespace-nowrap align-middle">
+                        {entry.ptNo || '-'}
+                      </td>
+                      <td className="py-3 px-3 font-medium text-slate-700 whitespace-nowrap align-middle">
                         {entry.date}
                       </td>
-                      <td className="py-3 px-3 font-bold text-slate-900 whitespace-nowrap">
+                      <td className="py-3 px-3 font-bold text-slate-900 whitespace-nowrap align-middle">
                         {entry.firmName || '-'}
                       </td>
-                      <td className="py-3 px-3 text-slate-700 font-semibold whitespace-nowrap">
+                      <td className="py-3 px-3 text-slate-700 font-semibold whitespace-nowrap align-middle">
                         {entry.groupHead}
                       </td>
-                      <td className="py-3 px-3 text-slate-600 max-w-xs truncate">
+                      <td className="py-3 px-3 text-slate-600 max-w-xs truncate align-middle">
                         <span className="text-slate-900 font-bold">{entry.personName}</span> {entry.personName && '—'} {entry.reason}
                       </td>
-                      <td className="py-3 px-3 text-right font-bold text-rose-500 whitespace-nowrap">
+                      <td className="py-3 px-3 text-right font-bold text-rose-500 whitespace-nowrap align-middle tabular-nums">
                         {entry.debitAmount > 0 ? formatCurrency(entry.debitAmount) : '-'}
                       </td>
-                      <td className="py-3 px-3 text-right font-bold text-emerald-500 whitespace-nowrap">
+                      <td className="py-3 px-3 text-right font-bold text-emerald-500 whitespace-nowrap align-middle tabular-nums">
                         {entry.creditAmount > 0 ? formatCurrency(entry.creditAmount) : '-'}
                       </td>
-                      <td className="py-3 px-3 text-right font-medium text-slate-700 whitespace-nowrap">
+                      <td className="py-3 px-3 text-right font-medium text-slate-700 whitespace-nowrap align-middle tabular-nums">
                         {formatCurrency(entry.runningBalance)}
                       </td>
-                      <td className="py-3 px-3 text-center whitespace-nowrap">
+                      <td className="py-3 px-3 text-center whitespace-nowrap align-middle">
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                           isHodApproved ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
                         }`}>
                           {isHodApproved ? 'Approved' : 'Pending'}
                         </span>
                       </td>
-                      <td className="py-3 px-3 text-center whitespace-nowrap">
+                      <td className="py-3 px-3 text-center whitespace-nowrap align-middle">
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                           isTallyVerified ? 'bg-teal-100 text-teal-700' : 'bg-slate-100 text-slate-500'
                         }`}>
                           {isTallyVerified ? 'Verified' : 'Pending'}
                         </span>
                       </td>
-                      <td className="py-3 px-3 text-center whitespace-nowrap">
+                      <td className="py-3 px-3 text-center whitespace-nowrap align-middle">
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
@@ -483,7 +487,7 @@ export default function DashboardPage() {
                 })
               ) : (
                 <tr>
-                  <td colSpan={10} className="py-8 text-center text-slate-400 text-xs font-medium">
+                  <td colSpan={11} className="py-8 text-center text-slate-400 text-xs font-medium align-middle">
                     No recent transactions recorded.
                   </td>
                 </tr>
@@ -511,6 +515,7 @@ export default function DashboardPage() {
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-4 rounded-xl border border-slate-200">
+              <div><span className="text-slate-500 font-medium">PT No:</span> <p className="font-bold text-emerald-700 mt-0.5">{selectedEntry.ptNo || '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Firm Name:</span> <p className="font-bold text-slate-900 mt-0.5">{selectedEntry.firmName || '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Date:</span> <p className="font-bold text-slate-900 mt-0.5">{selectedEntry.date || '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Debit (Out):</span> <p className="font-extrabold text-rose-500 mt-0.5">{selectedEntry.debitAmount > 0 ? formatCurrency(selectedEntry.debitAmount) : '-'}</p></div>

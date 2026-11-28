@@ -205,7 +205,7 @@ export default function CreateEntryPage() {
 
       if (res.success) {
         setSuccessToast({
-          message: 'Pete Entry created successfully!',
+          message: res.ptNo ? `Pete Entry ${res.ptNo} created successfully!` : 'Pete Entry created successfully!',
           balance: res.balance !== undefined ? res.balance : liveBalancePreview
         });
         setCurrentBalance(res.balance !== undefined ? res.balance : liveBalancePreview);
