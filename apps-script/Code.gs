@@ -243,6 +243,138 @@ function backfillPtNumbers() {
     }
 }
 
+// ---- One-time fix for old FMS dates ----
+// The app used to send DD-MM-YYYY text; the sheet's locale reads month-first, so days 1-12
+// were stored with day and month swapped and days 13-31 stayed as plain text.
+// Step 1: run fixOldDatesDryRun() and read the execution log (nothing is written).
+// Step 2: if the report looks right, run fixOldDatesApply().
+var DATE_FIX_FORMAT = "MM-dd-yyyy HH:mm:ss";
+var DATE_FIX_COLS = { Timestamp: 1, Date: 3, "Actual 1": 13, "Actual 2": 18 }; // 1-based: A, C, M, R
+
+function fixOldDatesDryRun() { fixOldDates_(false); }
+function fixOldDatesApply() { fixOldDates_(true); }
+
+function swapDayMonth_(d) {
+    if (d.getDate() > 12 || d.getDate() === d.getMonth() + 1) return null;
+    return new Date(d.getFullYear(), d.getDate() - 1, d.getMonth() + 1, d.getHours(), d.getMinutes(), d.getSeconds());
+}
+
+// Old text written by the app: "28-11-2026 17:35:38" or "28/11/2026, 5:35:42 pm".
+// Only day > 12 can be left as text by a month-first sheet, so anything else is not ours.
+function parseOldDmyText_(value) {
+    var m = /^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})[ ,]*(?:(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?)?$/i.exec(String(value).trim());
+    if (!m) return null;
+    var day = parseInt(m[1], 10), month = parseInt(m[2], 10);
+    if (day <= 12 || month < 1 || month > 12) return null;
+    var hh = parseInt(m[4] || "0", 10);
+    var ap = (m[7] || "").toLowerCase();
+    if (ap === "pm" && hh < 12) hh += 12;
+    if (ap === "am" && hh === 12) hh = 0;
+    return new Date(parseInt(m[3], 10), month - 1, day, hh, parseInt(m[5] || "0", 10), parseInt(m[6] || "0", 10));
+}
+
+function fmtFix_(d) {
+    return Utilities.formatDate(d, Session.getScriptTimeZone(), DATE_FIX_FORMAT);
+}
+
+function fixOldDates_(apply) {
+    var ss = getSpreadsheet();
+    // Compare offsets, not names: "Asia/Calcutta" and "Asia/Kolkata" are the same zone
+    var now = new Date();
+    if (Utilities.formatDate(now, Session.getScriptTimeZone(), "Z") !== Utilities.formatDate(now, ss.getSpreadsheetTimeZone(), "Z")) {
+        throw new Error("Script time zone (" + Session.getScriptTimeZone() + ") differs from the sheet (" +
+            ss.getSpreadsheetTimeZone() + "). Set Project Settings > Time zone to match, then run again.");
+    }
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try {
+        var sheet = ss.getSheetByName("FMS");
+        var layout = getFmsLayout(sheet);
+        var lastRow = sheet.getLastRow();
+        if (lastRow <= layout.headerRow) return;
+        var rowCount = lastRow - layout.headerRow;
+        var first = layout.headerRow + 1;
+
+        var entryCells = sheet.getRange(first, 1, rowCount, 11).getDisplayValues();
+        var ptNos = sheet.getRange(first, layout.ptCol, rowCount, 1).getDisplayValues();
+        var cols = {};
+        for (var name in DATE_FIX_COLS) {
+            cols[name] = sheet.getRange(first, DATE_FIX_COLS[name], rowCount, 1).getValues();
+        }
+
+        var changes = [];  // { row, col, name, from, to }
+        var unclear = [];
+        var DAY = 24 * 3600 * 1000, HOUR = 3600 * 1000;
+
+        function label(i) { return "row " + (first + i) + (ptNos[i][0] ? " " + ptNos[i][0] : ""); }
+        function record(i, name, from, to) {
+            changes.push({ row: first + i, col: DATE_FIX_COLS[name], name: name, from: from, to: to });
+            console.log(label(i) + " | " + name + ": " + (from instanceof Date ? fmtFix_(from) : "'" + from + "'") + " -> " + fmtFix_(to));
+        }
+
+        // 1) Timestamps: row order is submit order, so a timestamp that jumps back in time
+        //    and fits again once day/month are swapped is a swapped one
+        var ts = [];
+        var prev = null;
+        for (var i = 0; i < rowCount; i++) {
+            ts.push(null);
+            if (!entryCells[i].some(function (v) { return String(v).trim() !== ""; })) continue;
+            var raw = cols.Timestamp[i][0];
+            var t = raw instanceof Date ? raw : (raw !== "" ? parseOldDmyText_(raw) : null);
+            if (t && !(raw instanceof Date)) record(i, "Timestamp", raw, t);
+            if (t && raw instanceof Date && prev && t.getTime() < prev.getTime() - DAY) {
+                var st = swapDayMonth_(t);
+                if (st && st.getTime() >= prev.getTime() - DAY) { record(i, "Timestamp", t, st); t = st; }
+            }
+            if (t) { ts[i] = t; prev = t; }
+        }
+
+        // 2) Date must be on/before the entry time and within 90 days of it.
+        //    Actual 1 / Actual 2 must be after the entry time.
+        for (var r = 0; r < rowCount; r++) {
+            var tsr = ts[r];
+            ["Date", "Actual 1", "Actual 2"].forEach(function (name) {
+                var v = cols[name][r][0];
+                if (v === "" || v === null) return;
+                if (!(v instanceof Date)) {
+                    var parsed = parseOldDmyText_(v);
+                    if (parsed) record(r, name, v, parsed);
+                    else unclear.push(label(r) + " | " + name + ": '" + v + "' (not a date the app wrote)");
+                    return;
+                }
+                if (!tsr) return;
+                var ok = name === "Date"
+                    ? function (x) { return x.getTime() >= tsr.getTime() - 90 * DAY && x.getTime() <= tsr.getTime() + HOUR; }
+                    : function (x) { return x.getTime() >= tsr.getTime() - HOUR; };
+                if (ok(v)) return;
+                var sw = swapDayMonth_(v);
+                if (sw && ok(sw)) record(r, name, v, sw);
+                else unclear.push(label(r) + " | " + name + ": " + fmtFix_(v) + " (entry made " + fmtFix_(tsr) + ") - left as is");
+            });
+        }
+
+        console.log("---- " + changes.length + " cells to fix ----");
+        if (unclear.length) {
+            console.log("---- " + unclear.length + " unclear, NOT changed (check by hand) ----");
+            unclear.forEach(function (u) { console.log(u); });
+        }
+
+        if (!apply) {
+            console.log("DRY RUN: nothing was written. Run fixOldDatesApply() to apply.");
+            return;
+        }
+        changes.forEach(function (c) {
+            sheet.getRange(c.row, c.col).setValue(c.to).setNumberFormat(DATE_FIX_FORMAT);
+        });
+        SpreadsheetApp.flush();
+        invalidateSheetCache("FMS");
+        console.log("APPLIED: " + changes.length + " cells updated.");
+    } finally {
+        lock.releaseLock();
+    }
+}
+
 // Identify 0-based column indices reserved for manual/sheet formulas (Planned / Delay)
 // so inserts and updates never overwrite or collide with them.
 function getProtectedFormulaColumns(sheet, sheetName, colCount) {

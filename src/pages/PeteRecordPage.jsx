@@ -130,7 +130,7 @@ export default function PeteRecordPage() {
     const headers = ['PT No', 'Timestamp', 'Created By', 'Date', 'Department', 'Debit Amount', 'Credit Amount', 'Group Head', 'Reason', 'Person Name', 'Running Balance'];
     const rows = entries.map(e => [
       `"${e.ptNo || ''}"`,
-      `"${e.timestamp}"`,
+      `"${formatMDY(e.timestamp)}"`,
       `"${e.createdBy}"`,
       `"${formatMDY(e.date)}"`,
       `"${e.department}"`,

@@ -338,7 +338,8 @@ function formatDateForSubmit(dateInput) {
   const min = String(dateObj.getMinutes()).padStart(2, "0");
   const ss = String(dateObj.getSeconds()).padStart(2, "0");
 
-  return `${dd}-${mm}-${yyyy} ${hh}:${min}:${ss}`;
+  // MM-DD-YYYY: the sheet's locale reads dates month-first, so this is stored as a real date
+  return `${mm}-${dd}-${yyyy} ${hh}:${min}:${ss}`;
 }
 
 function formatDisplayDate(val) {
@@ -667,7 +668,7 @@ export const api = {
     const newRunningBalance = lastBalance + numCredit - numDebit;
     const id = "PETE-" + Date.now();
     
-    // Format submitted date as DD-MM-YYYY HH:mm:ss
+    // Format submitted date as MM-DD-YYYY HH:mm:ss
     const formattedDate = formatDateForSubmit(payload.date);
     
     // Upload photos/PDFs to Google Drive if base64 provided
@@ -691,7 +692,7 @@ export const api = {
     
     let photoUrlStr = photoUrls.join(",");
 
-    const submittedAt = new Date().toLocaleString('en-IN');
+    const submittedAt = formatDateForSubmit(new Date());
 
     // Exact Header Order for FMS sheet specified by user:
     // 0: Timestamp | 1: Name | 2: Date | 3: Department | 4: Debit Amount (Outgoing) | 5: Credit Amount (Incoming) | 6: Group Head | 7: Firm Name | 8: Reason | 9: Name Of The Person Amount Given | 10: Photo
@@ -699,7 +700,7 @@ export const api = {
     const rowData = [
       submittedAt,                                           // 0: Timestamp
       payload.name || "",                                    // 1: Name
-      formattedDate,                                         // 2: Date (DD-MM-YYYY HH:mm:ss)
+      formattedDate,                                         // 2: Date (MM-DD-YYYY HH:mm:ss)
       payload.department || "",                              // 3: Department
       numDebit,                                              // 4: Debit Amount (Outgoing)
       numCredit,                                             // 5: Credit Amount (Incoming)
