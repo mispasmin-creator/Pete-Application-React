@@ -68,7 +68,13 @@ export default function DashboardPage() {
       };
 
       // Entries first: getEntries refreshes the local cache that getSummary reads
-      const entriesRes = await api.getEntries({ ...params, page: 1, limit: 10 });
+      // Recent list: admin sees everyone's entries, other users only their own (not their firm's)
+      const entriesRes = await api.getEntries({
+        timeframe,
+        createdBy: isAdmin ? '' : [user?.email, user?.username, user?.name].filter(Boolean),
+        page: 1,
+        limit: 10
+      });
       const summaryRes = await api.getSummary(params);
 
       if (summaryRes.success && summaryRes.summary) {
