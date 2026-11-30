@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
+import DateInputMDY from '../components/DateInputMDY';
 
 // Hardcoded options removed. Data is now fetched dynamically from the Master sheet.
 
@@ -27,16 +28,17 @@ export default function CreateEntryPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
-  const [entryType, setEntryType] = useState('DEBIT');
+  const [entryType, setEntryType] = useState('');
   const [date, setDate] = useState(todayStr);
   const [amount, setAmount] = useState('');
   const [department, setDepartment] = useState('');
   const [customDepartment, setCustomDepartment] = useState('');
   const [debitAmount, setDebitAmount] = useState('');
   const [creditAmount, setCreditAmount] = useState('');
-  const [groupHead, setGroupHead] = useState('Fuel');
+  const [groupHead, setGroupHead] = useState('');
   const [customGroupHead, setCustomGroupHead] = useState('');
   const [groupHeadSearch, setGroupHeadSearch] = useState('');
   const [isGroupHeadDropdownOpen, setIsGroupHeadDropdownOpen] = useState(false);
@@ -107,14 +109,6 @@ export default function CreateEntryPage() {
         }
         if (masterRes.success && masterRes.data) {
           setMasterData(masterRes.data);
-          
-          const depts = [...new Set(masterRes.data.map(d => d.department))].filter(Boolean);
-          const gHeads = [...new Set(masterRes.data.map(d => d.groupHead))].filter(Boolean);
-          const fNames = [...new Set(masterRes.data.map(d => d.firmName))].filter(Boolean);
-
-          if (depts.length > 0) setDepartment(depts[0]);
-          if (gHeads.length > 0) setGroupHead(gHeads[0]);
-          if (fNames.length > 0) setFirmName(fNames[0]);
         }
       } catch (err) {
         console.error('Failed to fetch data:', err);
@@ -181,7 +175,7 @@ export default function CreateEntryPage() {
     const finalGroupHead = groupHead === 'Other' ? customGroupHead.trim() : groupHead;
     const finalFirmName = firmName === 'Other' ? customFirmName.trim() : firmName;
 
-    if (!date || !finalDept || !finalGroupHead || !finalFirmName || !reason.trim() || !personName.trim()) {
+    if (!date || !entryType || !finalDept || !finalGroupHead || !finalFirmName || !reason.trim() || !personName.trim()) {
       setErrorMsg('Please fill in all required fields.');
       return;
     }
@@ -213,7 +207,7 @@ export default function CreateEntryPage() {
 
       if (res.success) {
         setSuccessToast({
-          message: 'Pete Entry created successfully!',
+          message: res.ptNo ? `Pete Entry ${res.ptNo} created successfully!` : 'Pete Entry created successfully!',
           balance: res.balance !== undefined ? res.balance : liveBalancePreview
         });
         setCurrentBalance(res.balance !== undefined ? res.balance : liveBalancePreview);
@@ -234,11 +228,13 @@ export default function CreateEntryPage() {
 
   const handleResetForm = () => {
     setDate(todayStr);
-    setDepartment('Factory');
+    setDepartment('');
+    setEntryType('');
+    setAmount('');
     setCustomDepartment('');
     setDebitAmount('');
     setCreditAmount('');
-    setGroupHead('Fuel');
+    setGroupHead('');
     setCustomGroupHead('');
     setFirmName('');
     setCustomFirmName('');
@@ -333,11 +329,10 @@ export default function CreateEntryPage() {
               <Calendar className="w-3.5 h-3.5 text-emerald-500" />
               <span>Date *</span>
             </label>
-            <input
-              type="date"
+            <DateInputMDY
               required
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              onChange={setDate}
               className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded-xl px-4 py-3 text-sm text-slate-900 outline-none transition-all"
             />
           </div>
@@ -354,6 +349,7 @@ export default function CreateEntryPage() {
                 disabled={loadingMaster}
                 className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded-xl px-4 py-3 text-sm text-slate-900 outline-none transition-all disabled:opacity-50"
               >
+                <option value="" disabled>Select Department</option>
                 {departments.map((dept) => (
                   <option key={dept} value={dept}>
                     {dept}
@@ -382,11 +378,14 @@ export default function CreateEntryPage() {
               value={entryType}
               onChange={(e) => setEntryType(e.target.value)}
               className={`w-full bg-slate-50 border focus:ring-1 rounded-xl px-4 py-3 text-sm font-bold outline-none transition-all ${
-                entryType === 'DEBIT' 
+                !entryType
+                  ? 'border-slate-200 text-slate-500 font-normal focus:border-emerald-500 focus:ring-emerald-500'
+                  : entryType === 'DEBIT'
                   ? 'border-rose-300 text-rose-600 focus:border-rose-500 focus:ring-rose-500' 
                   : 'border-emerald-300 text-emerald-600 focus:border-emerald-500 focus:ring-emerald-500'
               }`}
             >
+              <option value="" disabled>Select Transaction Type</option>
               <option value="DEBIT">Debit</option>
               <option value="CREDIT">Credit</option>
             </select>
@@ -396,7 +395,7 @@ export default function CreateEntryPage() {
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider mb-2 flex items-center justify-between">
               <span className={entryType === 'DEBIT' ? 'text-rose-500 font-bold' : 'text-emerald-600 font-bold'}>
-                {entryType === 'DEBIT' ? 'Debit Amount (Expense) *' : 'Credit Amount (Deposit) *'}
+                {!entryType ? 'Amount *' : entryType === 'DEBIT' ? 'Debit Amount (Expense) *' : 'Credit Amount (Deposit) *'}
               </span>
               <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full ${
                 entryType === 'DEBIT' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'
@@ -438,7 +437,9 @@ export default function CreateEntryPage() {
                 onClick={() => setIsGroupHeadDropdownOpen(!isGroupHeadDropdownOpen)}
                 className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl px-4 py-3 text-sm text-slate-900 flex items-center justify-between text-left shadow-sm"
               >
-                <span className="font-semibold text-emerald-600">{groupHead}</span>
+                {groupHead
+                  ? <span className="font-semibold text-emerald-600">{groupHead}</span>
+                  : <span className="text-slate-400">Select Group Head</span>}
                 <span className="text-xs text-slate-500">▼</span>
               </button>
 

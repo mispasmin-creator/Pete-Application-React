@@ -439,18 +439,18 @@ export default function UserManagementPage() {
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-20 bg-slate-100 shadow-sm">
               <tr className="border-b border-slate-200 text-[11px] font-bold text-slate-700 uppercase tracking-wider">
-                <th className="py-3.5 px-4 bg-slate-100">Name</th>
-                <th className="py-3.5 px-4 bg-slate-100">User name</th>
-                <th className="py-3.5 px-4 bg-slate-100">Password</th>
-                <th className="py-3.5 px-4 bg-slate-100">Firm name(s)</th>
-                <th className="py-3.5 px-4 bg-slate-100">Assigned Page Permissions</th>
-                <th className="py-3.5 px-4 text-center bg-slate-100">Actions</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Name</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">User name</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Password</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Firm name(s)</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Assigned Page Permissions</th>
+                <th className="py-3.5 px-4 text-center bg-slate-100 whitespace-nowrap align-middle">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-slate-500">
+                  <td colSpan={6} className="py-12 text-center text-slate-500 align-middle">
                     <div className="inline-flex items-center space-x-2">
                       <div className="w-4 h-4 border-2 border-emerald-500/30 border-t-emerald-500 rounded-full animate-spin" />
                       <span>Fetching users list...</span>
@@ -467,17 +467,17 @@ export default function UserManagementPage() {
                   return (
                     <tr key={u.username || u.email || idx} className="hover:bg-slate-50 transition-colors">
                       {/* 1. Name */}
-                      <td className="py-3.5 px-4 font-bold text-slate-900 text-xs whitespace-nowrap">
+                      <td className="py-3.5 px-4 font-bold text-slate-900 text-xs whitespace-nowrap align-middle">
                         {u.name || '-'}
                       </td>
 
                       {/* 2. User name */}
-                      <td className="py-3.5 px-4 font-semibold text-slate-700 text-xs whitespace-nowrap">
+                      <td className="py-3.5 px-4 font-semibold text-slate-700 text-xs whitespace-nowrap align-middle">
                         {u.username || u.email || '-'}
                       </td>
 
                       {/* 3. Password */}
-                      <td className="py-3.5 px-4 whitespace-nowrap">
+                      <td className="py-3.5 px-4 whitespace-nowrap align-middle">
                         <div className="flex items-center space-x-1.5 font-mono text-xs">
                           <span>{showPasswords[u.username || u.email || idx] ? (u.password || '-') : '••••••••'}</span>
                           <button
@@ -492,7 +492,7 @@ export default function UserManagementPage() {
                       </td>
 
                       {/* 4. Firm name */}
-                      <td className="py-3.5 px-4">
+                      <td className="py-3.5 px-4 align-middle">
                         <div className="flex flex-wrap gap-1 max-w-xs">
                           {isAll ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200">
@@ -509,7 +509,7 @@ export default function UserManagementPage() {
                       </td>
 
                       {/* 5. Assigned Page Permissions */}
-                      <td className="py-3.5 px-4">
+                      <td className="py-3.5 px-4 align-middle">
                         <div className="flex flex-wrap gap-1 max-w-md">
                           {isFullAdmin ? (
                             <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700 border border-amber-200">
@@ -545,7 +545,7 @@ export default function UserManagementPage() {
                       </td>
 
                       {/* 6. Actions */}
-                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap align-middle">
                         <div className="flex items-center justify-center space-x-1">
                           <button
                             onClick={() => handleOpenEditModal(u)}
@@ -573,7 +573,7 @@ export default function UserManagementPage() {
                 })
               ) : (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500 text-xs">
+                  <td colSpan={6} className="py-8 text-center text-slate-500 text-xs align-middle">
                     No users match your query.
                   </td>
                 </tr>

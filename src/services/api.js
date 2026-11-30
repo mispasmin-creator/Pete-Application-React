@@ -164,6 +164,7 @@ function mapRowsToEntries(rows) {
   let photoIdx = cleanHeaders.findIndex(h => h.includes("photo") || h.includes("image"));
   let balIdx = cleanHeaders.findIndex(h => h.includes("balance") || h.includes("running"));
   let remarkIdx = cleanHeaders.findIndex(h => h.includes("remark"));
+  let ptIdx = cleanHeaders.findIndex(h => h === "ptno");
 
   // Fallbacks if exact headers missing matching exact sheet order
   if (tsIdx === -1) tsIdx = 0;
@@ -177,6 +178,7 @@ function mapRowsToEntries(rows) {
   if (reasonIdx === -1) reasonIdx = 8;
   if (personIdx === -1) personIdx = 9;
   if (photoIdx === -1) photoIdx = 10;
+  if (ptIdx === -1) ptIdx = 20; // Column U: PT No
 
   const entries = [];
   for (let i = headerIdx + 1; i < rows.length; i++) {
@@ -185,6 +187,7 @@ function mapRowsToEntries(rows) {
 
     entries.push({
       id: "PETE-" + (i + 1000),
+      ptNo: row[ptIdx] ? row[ptIdx].toString().trim() : "",
       timestamp: row[tsIdx] ? row[tsIdx].toString() : "",
       name: row[nameIdx] ? row[nameIdx].toString() : "",
       date: formatDisplayDate(row[dateIdx]),
@@ -326,7 +329,8 @@ function formatDateForSubmit(dateInput) {
   const min = String(dateObj.getMinutes()).padStart(2, "0");
   const ss = String(dateObj.getSeconds()).padStart(2, "0");
 
-  return `${dd}-${mm}-${yyyy} ${hh}:${min}:${ss}`;
+  // MM-DD-YYYY: the sheet's locale reads dates month-first, so this is stored as a real date
+  return `${mm}-${dd}-${yyyy} ${hh}:${min}:${ss}`;
 }
 
 function formatDisplayDate(val) {
@@ -343,6 +347,15 @@ function formatDisplayDate(val) {
     const min = str.substring(10, 12);
     const ss = str.substring(12, 14);
     return `${dd}-${mm}-${yyyy} ${hh}:${min}:${ss}`;
+  }
+
+  // Sheet Date cells arrive as UTC ISO timestamps; read them in local time so
+  // an IST midnight date doesn't slip back to the previous day
+  if (/^\d{4}-\d{2}-\d{2}T/.test(str)) {
+    const d = new Date(str);
+    if (!isNaN(d)) {
+      return `${String(d.getDate()).padStart(2, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${d.getFullYear()}`;
+    }
   }
 
   // Handle ISO date format YYYY-MM-DD
@@ -506,7 +519,8 @@ export const api = {
         (e.personName && e.personName.toLowerCase().includes(s)) ||
         (e.groupHead && e.groupHead.toLowerCase().includes(s)) ||
         (e.department && e.department.toLowerCase().includes(s)) ||
-        (e.id && e.id.toLowerCase().includes(s))
+        (e.id && e.id.toLowerCase().includes(s)) ||
+        (e.ptNo && e.ptNo.toLowerCase().includes(s))
       );
     }
 
@@ -645,7 +659,7 @@ export const api = {
     const newRunningBalance = lastBalance + numCredit - numDebit;
     const id = "PETE-" + Date.now();
     
-    // Format submitted date as DD-MM-YYYY HH:mm:ss
+    // Format submitted date as MM-DD-YYYY HH:mm:ss
     const formattedDate = formatDateForSubmit(payload.date);
     
     // Upload photos/PDFs to Google Drive if base64 provided
@@ -669,7 +683,7 @@ export const api = {
     
     let photoUrlStr = photoUrls.join(",");
 
-    const submittedAt = new Date().toLocaleString('en-IN');
+    const submittedAt = formatDateForSubmit(new Date());
 
     // Exact Header Order for FMS sheet specified by user:
     // 0: Timestamp | 1: Name | 2: Date | 3: Department | 4: Debit Amount (Outgoing) | 5: Credit Amount (Incoming) | 6: Group Head | 7: Firm Name | 8: Reason | 9: Name Of The Person Amount Given | 10: Photo
@@ -677,7 +691,7 @@ export const api = {
     const rowData = [
       submittedAt,                                           // 0: Timestamp
       payload.name || "",                                    // 1: Name
-      formattedDate,                                         // 2: Date (DD-MM-YYYY HH:mm:ss)
+      formattedDate,                                         // 2: Date (MM-DD-YYYY HH:mm:ss)
       payload.department || "",                              // 3: Department
       numDebit,                                              // 4: Debit Amount (Outgoing)
       numCredit,                                             // 5: Credit Amount (Incoming)
@@ -688,10 +702,13 @@ export const api = {
       photoUrlStr                                            // 10: Photo (Google Drive Link)
     ];
 
-    await postGeneric("insert", "FMS", { rowData: JSON.stringify(rowData) });
+    // Apps Script assigns the sequential PT No (column U) and returns it
+    const insertRes = await postGeneric("insert", "FMS", { rowData: JSON.stringify(rowData) });
+    const ptNo = (insertRes && insertRes.ptNo) || "";
 
     const entry = {
       id,
+      ptNo,
       timestamp: rowData[0],
       firmName: rowData[1],
       date: rowData[2],
@@ -710,7 +727,7 @@ export const api = {
 
     entries.push(entry);
     setLocal(MOCK_STORAGE_KEY_ENTRIES, entries);
-    return { success: true, id, balance: newRunningBalance, entry };
+    return { success: true, id, ptNo, balance: newRunningBalance, entry };
   },
 
   updateEntry: async (payload) => {

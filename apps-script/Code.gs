@@ -135,6 +135,246 @@ function fetchSheetData(sheetName) {
     }
 }
 
+// ---- PT No (unique sequential entry number, FMS column U "PT No") ----
+var PT_PREFIX = "PT-";
+var PT_COUNTER_KEY = "PT_COUNTER";
+var PT_DEFAULT_COL = 21; // 1-based: column U
+
+function formatPtNo(n) {
+    var s = String(n);
+    while (s.length < 4) s = "0" + s;
+    return PT_PREFIX + s;
+}
+
+function parsePtNo(value) {
+    var m = /^PT-(\d+)$/i.exec(String(value || "").trim());
+    return m ? parseInt(m[1], 10) : 0;
+}
+
+// Returns { headerRow (1-based), ptCol (1-based) } for the FMS sheet
+function getFmsLayout(sheet) {
+    var lastRow = sheet.getLastRow();
+    var lastCol = Math.max(sheet.getLastColumn(), PT_DEFAULT_COL);
+    var scanRows = Math.min(Math.max(lastRow, 1), 20);
+    var topRows = sheet.getRange(1, 1, scanRows, lastCol).getDisplayValues();
+
+    var headerRow = 1;
+    for (var r = 0; r < topRows.length; r++) {
+        var rowStr = topRows[r].join(" ").toLowerCase();
+        if (rowStr.indexOf("date") !== -1 || rowStr.indexOf("firm") !== -1 || rowStr.indexOf("debit") !== -1 || rowStr.indexOf("reason") !== -1) {
+            headerRow = r + 1;
+            break;
+        }
+    }
+
+    var ptCol = PT_DEFAULT_COL;
+    var header = topRows[headerRow - 1];
+    for (var c = 0; c < header.length; c++) {
+        if (String(header[c]).toLowerCase().replace(/[^a-z0-9]/g, "") === "ptno") {
+            ptCol = c + 1;
+            break;
+        }
+    }
+    return { headerRow: headerRow, ptCol: ptCol };
+}
+
+// Highest PT number already written in the sheet
+function getMaxPtInSheet(sheet, layout) {
+    var lastRow = sheet.getLastRow();
+    if (lastRow <= layout.headerRow) return 0;
+    var values = sheet.getRange(layout.headerRow + 1, layout.ptCol, lastRow - layout.headerRow, 1).getDisplayValues();
+    var max = 0;
+    for (var i = 0; i < values.length; i++) {
+        var n = parsePtNo(values[i][0]);
+        if (n > max) max = n;
+    }
+    return max;
+}
+
+// Next number from the stored counter; never lower than what the sheet already holds,
+// so a missing/reset counter can never hand out a duplicate. Call while holding the lock.
+function nextPtNumber(sheet, layout) {
+    var props = PropertiesService.getScriptProperties();
+    var counter = parseInt(props.getProperty(PT_COUNTER_KEY), 10) || 0;
+    var next = Math.max(counter, getMaxPtInSheet(sheet, layout)) + 1;
+    props.setProperty(PT_COUNTER_KEY, String(next));
+    return next;
+}
+
+// Run ONCE from the Apps Script editor: gives every existing entry without a PT No
+// a number in sheet row order (top to bottom). Rows that already have one are left alone,
+// so running it again is safe.
+function backfillPtNumbers() {
+    var lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try {
+        var sheet = getSpreadsheet().getSheetByName("FMS");
+        var layout = getFmsLayout(sheet);
+        var lastRow = sheet.getLastRow();
+        if (lastRow <= layout.headerRow) return;
+
+        var rowCount = lastRow - layout.headerRow;
+        // Entry columns A..K (Timestamp .. Photo) decide whether a row is a real entry
+        var entryCells = sheet.getRange(layout.headerRow + 1, 1, rowCount, 11).getDisplayValues();
+        var ptRange = sheet.getRange(layout.headerRow + 1, layout.ptCol, rowCount, 1);
+        var ptValues = ptRange.getDisplayValues();
+
+        var counter = Math.max(
+            parseInt(PropertiesService.getScriptProperties().getProperty(PT_COUNTER_KEY), 10) || 0,
+            getMaxPtInSheet(sheet, layout)
+        );
+
+        var assigned = 0;
+        for (var i = 0; i < rowCount; i++) {
+            var isEntry = entryCells[i].some(function (v) { return String(v).trim() !== ""; });
+            if (!isEntry || String(ptValues[i][0]).trim() !== "") continue;
+            counter++;
+            ptValues[i][0] = formatPtNo(counter);
+            assigned++;
+        }
+
+        ptRange.setValues(ptValues);
+        PropertiesService.getScriptProperties().setProperty(PT_COUNTER_KEY, String(counter));
+        SpreadsheetApp.flush();
+        invalidateSheetCache("FMS");
+        console.log("PT No backfill done. Assigned: " + assigned + ", last number: " + formatPtNo(counter));
+    } finally {
+        lock.releaseLock();
+    }
+}
+
+// ---- One-time fix for old FMS dates ----
+// The app used to send DD-MM-YYYY text; the sheet's locale reads month-first, so days 1-12
+// were stored with day and month swapped and days 13-31 stayed as plain text.
+// Step 1: run fixOldDatesDryRun() and read the execution log (nothing is written).
+// Step 2: if the report looks right, run fixOldDatesApply().
+var DATE_FIX_FORMAT = "MM-dd-yyyy HH:mm:ss";
+var DATE_FIX_COLS = { Timestamp: 1, Date: 3, "Actual 1": 13, "Actual 2": 18 }; // 1-based: A, C, M, R
+
+function fixOldDatesDryRun() { fixOldDates_(false); }
+function fixOldDatesApply() { fixOldDates_(true); }
+
+function swapDayMonth_(d) {
+    if (d.getDate() > 12 || d.getDate() === d.getMonth() + 1) return null;
+    return new Date(d.getFullYear(), d.getDate() - 1, d.getMonth() + 1, d.getHours(), d.getMinutes(), d.getSeconds());
+}
+
+// Old text written by the app: "28-11-2026 17:35:38" or "28/11/2026, 5:35:42 pm".
+// Only day > 12 can be left as text by a month-first sheet, so anything else is not ours.
+function parseOldDmyText_(value) {
+    var m = /^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})[ ,]*(?:(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?)?$/i.exec(String(value).trim());
+    if (!m) return null;
+    var day = parseInt(m[1], 10), month = parseInt(m[2], 10);
+    if (day <= 12 || month < 1 || month > 12) return null;
+    var hh = parseInt(m[4] || "0", 10);
+    var ap = (m[7] || "").toLowerCase();
+    if (ap === "pm" && hh < 12) hh += 12;
+    if (ap === "am" && hh === 12) hh = 0;
+    return new Date(parseInt(m[3], 10), month - 1, day, hh, parseInt(m[5] || "0", 10), parseInt(m[6] || "0", 10));
+}
+
+function fmtFix_(d) {
+    return Utilities.formatDate(d, Session.getScriptTimeZone(), DATE_FIX_FORMAT);
+}
+
+function fixOldDates_(apply) {
+    var ss = getSpreadsheet();
+    // Compare offsets, not names: "Asia/Calcutta" and "Asia/Kolkata" are the same zone
+    var now = new Date();
+    if (Utilities.formatDate(now, Session.getScriptTimeZone(), "Z") !== Utilities.formatDate(now, ss.getSpreadsheetTimeZone(), "Z")) {
+        throw new Error("Script time zone (" + Session.getScriptTimeZone() + ") differs from the sheet (" +
+            ss.getSpreadsheetTimeZone() + "). Set Project Settings > Time zone to match, then run again.");
+    }
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try {
+        var sheet = ss.getSheetByName("FMS");
+        var layout = getFmsLayout(sheet);
+        var lastRow = sheet.getLastRow();
+        if (lastRow <= layout.headerRow) return;
+        var rowCount = lastRow - layout.headerRow;
+        var first = layout.headerRow + 1;
+
+        var entryCells = sheet.getRange(first, 1, rowCount, 11).getDisplayValues();
+        var ptNos = sheet.getRange(first, layout.ptCol, rowCount, 1).getDisplayValues();
+        var cols = {};
+        for (var name in DATE_FIX_COLS) {
+            cols[name] = sheet.getRange(first, DATE_FIX_COLS[name], rowCount, 1).getValues();
+        }
+
+        var changes = [];  // { row, col, name, from, to }
+        var unclear = [];
+        var DAY = 24 * 3600 * 1000, HOUR = 3600 * 1000;
+
+        function label(i) { return "row " + (first + i) + (ptNos[i][0] ? " " + ptNos[i][0] : ""); }
+        function record(i, name, from, to) {
+            changes.push({ row: first + i, col: DATE_FIX_COLS[name], name: name, from: from, to: to });
+            console.log(label(i) + " | " + name + ": " + (from instanceof Date ? fmtFix_(from) : "'" + from + "'") + " -> " + fmtFix_(to));
+        }
+
+        // 1) Timestamps: row order is submit order, so a timestamp that jumps back in time
+        //    and fits again once day/month are swapped is a swapped one
+        var ts = [];
+        var prev = null;
+        for (var i = 0; i < rowCount; i++) {
+            ts.push(null);
+            if (!entryCells[i].some(function (v) { return String(v).trim() !== ""; })) continue;
+            var raw = cols.Timestamp[i][0];
+            var t = raw instanceof Date ? raw : (raw !== "" ? parseOldDmyText_(raw) : null);
+            if (t && !(raw instanceof Date)) record(i, "Timestamp", raw, t);
+            if (t && raw instanceof Date && prev && t.getTime() < prev.getTime() - DAY) {
+                var st = swapDayMonth_(t);
+                if (st && st.getTime() >= prev.getTime() - DAY) { record(i, "Timestamp", t, st); t = st; }
+            }
+            if (t) { ts[i] = t; prev = t; }
+        }
+
+        // 2) Date must be on/before the entry time and within 90 days of it.
+        //    Actual 1 / Actual 2 must be after the entry time.
+        for (var r = 0; r < rowCount; r++) {
+            var tsr = ts[r];
+            ["Date", "Actual 1", "Actual 2"].forEach(function (name) {
+                var v = cols[name][r][0];
+                if (v === "" || v === null) return;
+                if (!(v instanceof Date)) {
+                    var parsed = parseOldDmyText_(v);
+                    if (parsed) record(r, name, v, parsed);
+                    else unclear.push(label(r) + " | " + name + ": '" + v + "' (not a date the app wrote)");
+                    return;
+                }
+                if (!tsr) return;
+                var ok = name === "Date"
+                    ? function (x) { return x.getTime() >= tsr.getTime() - 90 * DAY && x.getTime() <= tsr.getTime() + HOUR; }
+                    : function (x) { return x.getTime() >= tsr.getTime() - HOUR; };
+                if (ok(v)) return;
+                var sw = swapDayMonth_(v);
+                if (sw && ok(sw)) record(r, name, v, sw);
+                else unclear.push(label(r) + " | " + name + ": " + fmtFix_(v) + " (entry made " + fmtFix_(tsr) + ") - left as is");
+            });
+        }
+
+        console.log("---- " + changes.length + " cells to fix ----");
+        if (unclear.length) {
+            console.log("---- " + unclear.length + " unclear, NOT changed (check by hand) ----");
+            unclear.forEach(function (u) { console.log(u); });
+        }
+
+        if (!apply) {
+            console.log("DRY RUN: nothing was written. Run fixOldDatesApply() to apply.");
+            return;
+        }
+        changes.forEach(function (c) {
+            sheet.getRange(c.row, c.col).setValue(c.to).setNumberFormat(DATE_FIX_FORMAT);
+        });
+        SpreadsheetApp.flush();
+        invalidateSheetCache("FMS");
+        console.log("APPLIED: " + changes.length + " cells updated.");
+    } finally {
+        lock.releaseLock();
+    }
+}
+
 // Identify 0-based column indices reserved for manual/sheet formulas (Planned / Delay)
 // so inserts and updates never overwrite or collide with them.
 function getProtectedFormulaColumns(sheet, sheetName, colCount) {
@@ -204,6 +444,15 @@ function doPost(e) {
         // ============== OPTIMIZED INSERT ==============
         if (action === 'insert') {
             var rowData = JSON.parse(params.rowData);
+
+            // FMS inserts are serialized so every entry gets its own PT No
+            var insertLock = null;
+            var ptNo = null;
+            if (sheetName === "FMS") {
+                insertLock = LockService.getScriptLock();
+                insertLock.waitLock(30000);
+            }
+            try {
             var protectedCols = getProtectedFormulaColumns(sheet, sheetName, rowData.length);
 
             // Never write into Planned / Delay columns so manual or array formulas stay safe
@@ -223,6 +472,7 @@ function doPost(e) {
                 }
             }
 
+            var insertedRow = null;
             if (hasInteriorProtected) {
                 var targetRow = sheet.getLastRow() + 1;
                 for (var c = 0; c < rowData.length; c++) {
@@ -230,14 +480,25 @@ function doPost(e) {
                         sheet.getRange(targetRow, c + 1).setValue(rowData[c]);
                     }
                 }
+                insertedRow = targetRow;
             } else if (rowData.length > 0) {
                 sheet.appendRow(rowData);
+                insertedRow = sheet.getLastRow();
+            }
+
+            if (sheetName === "FMS" && insertedRow) {
+                var layout = getFmsLayout(sheet);
+                ptNo = formatPtNo(nextPtNumber(sheet, layout));
+                sheet.getRange(insertedRow, layout.ptCol).setValue(ptNo);
             }
 
             // Flush to ensure immediate write
             SpreadsheetApp.flush();
+            } finally {
+                if (insertLock) insertLock.releaseLock();
+            }
 
-            return jsonSuccess("Data inserted successfully");
+            return jsonSuccess("Data inserted successfully", ptNo ? { ptNo: ptNo } : {});
         }
 
         // ============== UPDATE (formula-safe) ==============
