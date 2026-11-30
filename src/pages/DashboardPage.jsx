@@ -31,6 +31,7 @@ import {
 } from 'recharts';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
+import { getEntryAccessParams } from '../utils/entryAccess';
 import { toViewUrl } from '../utils/driveUrl';
 
 const BAR_COLORS = ['#10b981', '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#64748b'];
@@ -59,12 +60,9 @@ export default function DashboardPage() {
   const fetchDashboardData = useCallback(async () => {
     setLoading(true);
     try {
-      const userFirms = (user?.firmName || '').toLowerCase().split(',').map(f => f.trim()).filter(Boolean);
-      const hasFullAccess = isAdmin || user?.firmName === 'All' || userFirms.includes('all') || userFirms.length === 0;
       const params = {
         timeframe,
-        createdBy: hasFullAccess ? '' : [user?.email, user?.username, user?.name].filter(Boolean),
-        firmName: hasFullAccess ? '' : (user?.firmName || '')
+        ...getEntryAccessParams(user, isAdmin)
       };
 
       // Entries first: getEntries refreshes the local cache that getSummary reads
@@ -83,7 +81,7 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [timeframe, isAdmin, user?.firmName, user?.email]);
+  }, [timeframe, isAdmin, user]);
 
   useEffect(() => {
     fetchDashboardData();

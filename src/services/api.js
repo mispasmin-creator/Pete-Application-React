@@ -1,3 +1,5 @@
+import { filterByAccess } from '../utils/entryAccess.js';
+
 /**
  * API Service for Pete Cash Management System
  * 
@@ -286,17 +288,6 @@ function mapRowsToMaster(rows) {
     });
   }
   return masterData;
-}
-
-// Keeps an entry if it belongs to one of the user's firms OR was created by the user.
-// params.createdBy: string or array of identifiers (username, display name);
-// params.firmName: comma-separated firm names. Neither set = full access.
-function filterByAccess(entries, params = {}) {
-  const norm = (v) => (v || "").toString().toLowerCase().trim();
-  const creators = [].concat(params.createdBy || []).map(norm).filter(Boolean);
-  const firms = (params.firmName || "").split(",").map(norm).filter(Boolean);
-  if (creators.length === 0 && firms.length === 0) return entries;
-  return entries.filter(e => firms.includes(norm(e.firmName)) || creators.includes(norm(e.createdBy)));
 }
 
 function recalculateBalances(entries) {

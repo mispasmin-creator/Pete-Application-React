@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
+import { getEntryAccessParams } from '../utils/entryAccess';
+import { isApprovedEntry } from '../utils/entryStatus';
 import { toViewUrl } from '../utils/driveUrl';
 import Pagination, { usePagination } from '../components/Pagination';
 
@@ -54,8 +56,6 @@ export default function PeteRecordPage() {
   const fetchEntries = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const userFirms = (user?.firmName || '').toLowerCase().split(',').map(f => f.trim()).filter(Boolean);
-      const hasFullAccess = isAdmin || user?.firmName === 'All' || userFirms.includes('all') || userFirms.length === 0;
       const params = {
         limit: 100000, // fetch all matching rows; paging is done in the table below
         force: force === true,
@@ -65,9 +65,7 @@ export default function PeteRecordPage() {
         department: department === 'All' ? '' : department,
         groupHead: groupHead === 'All' ? '' : groupHead,
         personName,
-        status: 'Approved',
-        createdBy: hasFullAccess ? '' : [user?.email, user?.username, user?.name].filter(Boolean),
-        firmName: hasFullAccess ? '' : (user?.firmName || '')
+        ...getEntryAccessParams(user, isAdmin)
       };
 
       const res = await api.getEntries(params);
@@ -82,7 +80,9 @@ export default function PeteRecordPage() {
         });
         let runBal = 0;
         sortedOldFirst.forEach(e => {
-          runBal += (parseFloat(e.creditAmount) || 0) - (parseFloat(e.debitAmount) || 0);
+          if (isApprovedEntry(e)) {
+            runBal += (parseFloat(e.creditAmount) || 0) - (parseFloat(e.debitAmount) || 0);
+          }
           e.runningBalance = runBal;
         });
         // Re-sort newest first for table display
@@ -99,7 +99,7 @@ export default function PeteRecordPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, startDate, endDate, department, groupHead, personName, isAdmin, user?.firmName, user?.email]);
+  }, [search, startDate, endDate, department, groupHead, personName, isAdmin, user]);
 
   useEffect(() => {
     fetchEntries();
@@ -126,8 +126,8 @@ export default function PeteRecordPage() {
   const handleExportCSV = () => {
     if (!entries.length) return;
 
-    const headers = ['ID', 'Timestamp', 'Created By', 'Date', 'Department', 'Debit Amount', 'Credit Amount', 'Group Head', 'Reason', 'Person Name', 'Running Balance'];
-    const rows = entries.map(e => [
+    const headers = ['ID', 'Timestamp', 'Created By', 'Date', 'Department', 'Debit Amount', 'Credit Amount', 'Group Head', 'Reason', 'Person Name', 'Running Balance', 'Status'];
+    const rows = displayEntries.map(e => [
       `"${e.id}"`,
       `"${e.timestamp}"`,
       `"${e.createdBy}"`,
@@ -138,7 +138,8 @@ export default function PeteRecordPage() {
       `"${e.groupHead}"`,
       `"${(e.reason || '').replace(/"/g, '""')}"`,
       `"${(e.personName || '').replace(/"/g, '""')}"`,
-      e.runningBalance || 0
+      e.runningBalance || 0,
+      `"${e.status || 'Approved'}"`
     ]);
 
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
@@ -221,7 +222,9 @@ export default function PeteRecordPage() {
     // Recalculate running balance fresh for this filtered set only
     let bal = 0;
     sortedFiltered.forEach(e => {
-      bal += (parseFloat(e.creditAmount) || 0) - (parseFloat(e.debitAmount) || 0);
+      if (isApprovedEntry(e)) {
+        bal += (parseFloat(e.creditAmount) || 0) - (parseFloat(e.debitAmount) || 0);
+      }
       e.runningBalance = bal;
     });
     // Re-sort newest → oldest for display
@@ -240,9 +243,10 @@ export default function PeteRecordPage() {
     [search, startDate, endDate, department, groupHead, personName, firmNameFilter, userNameFilter].join('|')
   );
 
-  // Closing Balance Calculations (based on filtered displayEntries)
-  const totalCredit = displayEntries.reduce((sum, e) => sum + (parseFloat(e.creditAmount) || 0), 0);
-  const totalDebit = displayEntries.reduce((sum, e) => sum + (parseFloat(e.debitAmount) || 0), 0);
+  // Pending and rejected records are visible but do not affect approved balances.
+  const approvedEntries = displayEntries.filter(isApprovedEntry);
+  const totalCredit = approvedEntries.reduce((sum, e) => sum + (parseFloat(e.creditAmount) || 0), 0);
+  const totalDebit = approvedEntries.reduce((sum, e) => sum + (parseFloat(e.debitAmount) || 0), 0);
   // Closing Balance = Total Credit (In) - Total Debit (Out)
   const closingBalance = displayEntries.length > 0 ? (totalCredit - totalDebit) : null;
 
@@ -253,7 +257,7 @@ export default function PeteRecordPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Pete Transaction Records</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            {isAdmin ? 'Complete transaction audit log & balance sheet' : `Showing entries logged by ${user?.email}`}
+            {isAdmin ? 'Complete transaction audit log & balance sheet' : `Showing entries logged by ${user?.name || user?.username || user?.email}`}
           </p>
         </div>
 
@@ -432,6 +436,9 @@ export default function PeteRecordPage() {
       )}
 
       {/* TABLE DATA */}
+      <p className="text-xs text-slate-500">
+        All approval statuses are shown. Totals and running balances include approved entries only.
+      </p>
       <div className="bg-white border border-slate-200 rounded-2xl shadow-md overflow-hidden">
         <div className="overflow-x-auto max-h-[calc(100vh-320px)] min-h-[380px] overflow-y-auto">
           <table className="w-full text-left border-collapse">
@@ -440,6 +447,7 @@ export default function PeteRecordPage() {
                 <th className="py-3.5 px-4 bg-slate-100">Firm Name</th>
                 <th className="py-3.5 px-4 bg-slate-100">Name (User / Person)</th>
                 <th className="py-3.5 px-4 bg-slate-100">Date</th>
+                <th className="py-3.5 px-4 bg-slate-100">Status</th>
                 <th className="py-3.5 px-4 text-right bg-slate-100">Debit (Out)</th>
                 <th className="py-3.5 px-4 text-right bg-slate-100">Credit (In)</th>
                 <th className="py-3.5 px-4 bg-slate-100">Reason</th>
@@ -452,7 +460,7 @@ export default function PeteRecordPage() {
             <tbody className="divide-y divide-slate-100 text-xs">
               {loading ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-slate-500">
+                  <td colSpan={11} className="py-12 text-center text-slate-500">
                     <div className="inline-flex items-center space-x-2">
                       <div className="w-4 h-4 border-2 border-emerald-500/30 border-t-emerald-500 rounded-full animate-spin" />
                       <span>Loading records from Google Sheets...</span>
@@ -478,6 +486,14 @@ export default function PeteRecordPage() {
                       </td>
                       <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap">
                         {entry.date || '-'}
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${
+                          isApprovedEntry(entry) ? 'bg-emerald-50 text-emerald-700' :
+                          entry.status === 'Rejected' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-700'
+                        }`}>
+                          {entry.status || 'Approved'}
+                        </span>
                       </td>
                       <td className="py-3.5 px-4 text-right font-bold text-rose-500 whitespace-nowrap">
                         {entry.debitAmount > 0 ? formatCurrency(entry.debitAmount) : '-'}
@@ -552,7 +568,7 @@ export default function PeteRecordPage() {
                 })
               ) : (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-slate-500 text-xs">
+                  <td colSpan={11} className="py-12 text-center text-slate-500 text-xs">
                     No transactions match the selected criteria.
                   </td>
                 </tr>
