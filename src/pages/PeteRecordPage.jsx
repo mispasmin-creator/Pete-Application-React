@@ -127,17 +127,10 @@ export default function PeteRecordPage() {
   const handleExportCSV = () => {
     if (!entries.length) return;
 
-<<<<<<< HEAD
-    const headers = ['ID', 'Timestamp', 'Created By', 'Date', 'Department', 'Debit Amount', 'Credit Amount', 'Group Head', 'Reason', 'Person Name', 'Running Balance', 'Status'];
+    const headers = ['PT No', 'Timestamp', 'Created By', 'Date', 'Department', 'Debit Amount', 'Credit Amount', 'Group Head', 'Reason', 'Person Name', 'Running Balance', 'Status'];
     const rows = displayEntries.map(e => [
-      `"${e.id}"`,
-      `"${e.timestamp}"`,
-=======
-    const headers = ['PT No', 'Timestamp', 'Created By', 'Date', 'Department', 'Debit Amount', 'Credit Amount', 'Group Head', 'Reason', 'Person Name', 'Running Balance'];
-    const rows = entries.map(e => [
       `"${e.ptNo || ''}"`,
       `"${formatMDY(e.timestamp)}"`,
->>>>>>> cb25f784e93724fed139faceaf7c49d11e1a4905
       `"${e.createdBy}"`,
       `"${formatMDY(e.date)}"`,
       `"${e.department}"`,
@@ -452,23 +445,11 @@ export default function PeteRecordPage() {
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-20 bg-slate-100 shadow-sm">
               <tr className="border-b border-slate-200 text-[11px] font-bold text-slate-700 uppercase tracking-wider">
-<<<<<<< HEAD
-                <th className="py-3.5 px-4 bg-slate-100">Firm Name</th>
-                <th className="py-3.5 px-4 bg-slate-100">Name (User / Person)</th>
-                <th className="py-3.5 px-4 bg-slate-100">Date</th>
-                <th className="py-3.5 px-4 bg-slate-100">Status</th>
-                <th className="py-3.5 px-4 text-right bg-slate-100">Debit (Out)</th>
-                <th className="py-3.5 px-4 text-right bg-slate-100">Credit (In)</th>
-                <th className="py-3.5 px-4 bg-slate-100">Reason</th>
-                <th className="py-3.5 px-4 bg-slate-100">Group Head</th>
-                <th className="py-3.5 px-4 text-center bg-slate-100">Photo</th>
-                <th className="py-3.5 px-4 text-right bg-slate-100">Running Balance</th>
-                <th className="py-3.5 px-4 bg-slate-100">Remark</th>
-=======
                 <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">PT No</th>
                 <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Firm Name</th>
                 <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Name (User / Person)</th>
                 <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Date</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Status</th>
                 <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Debit (Out)</th>
                 <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Credit (In)</th>
                 <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Reason</th>
@@ -476,17 +457,12 @@ export default function PeteRecordPage() {
                 <th className="py-3.5 px-4 text-center bg-slate-100 whitespace-nowrap align-middle">Photo</th>
                 <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Running Balance</th>
                 <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Remark</th>
->>>>>>> cb25f784e93724fed139faceaf7c49d11e1a4905
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
               {loading ? (
                 <tr>
-<<<<<<< HEAD
-                  <td colSpan={11} className="py-12 text-center text-slate-500">
-=======
-                  <td colSpan={11} className="py-12 text-center text-slate-500 align-middle">
->>>>>>> cb25f784e93724fed139faceaf7c49d11e1a4905
+                  <td colSpan={12} className="py-12 text-center text-slate-500 align-middle">
                     <div className="inline-flex items-center space-x-2">
                       <div className="w-4 h-4 border-2 border-emerald-500/30 border-t-emerald-500 rounded-full animate-spin" />
                       <span>Loading records from Google Sheets...</span>
@@ -516,8 +492,7 @@ export default function PeteRecordPage() {
                       <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap align-middle">
                         {formatMDY(entry.date)}
                       </td>
-<<<<<<< HEAD
-                      <td className="py-3.5 px-4 whitespace-nowrap">
+                      <td className="py-3.5 px-4 whitespace-nowrap align-middle">
                         <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${
                           isApprovedEntry(entry) ? 'bg-emerald-50 text-emerald-700' :
                           entry.status === 'Rejected' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-700'
@@ -525,10 +500,7 @@ export default function PeteRecordPage() {
                           {entry.status || 'Approved'}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 text-right font-bold text-rose-500 whitespace-nowrap">
-=======
                       <td className="py-3.5 px-4 text-right font-bold text-rose-500 whitespace-nowrap align-middle tabular-nums">
->>>>>>> cb25f784e93724fed139faceaf7c49d11e1a4905
                         {entry.debitAmount > 0 ? formatCurrency(entry.debitAmount) : '-'}
                       </td>
                       <td className="py-3.5 px-4 text-right font-bold text-emerald-500 whitespace-nowrap align-middle tabular-nums">
@@ -601,11 +573,7 @@ export default function PeteRecordPage() {
                 })
               ) : (
                 <tr>
-<<<<<<< HEAD
-                  <td colSpan={11} className="py-12 text-center text-slate-500 text-xs">
-=======
-                  <td colSpan={11} className="py-12 text-center text-slate-500 text-xs align-middle">
->>>>>>> cb25f784e93724fed139faceaf7c49d11e1a4905
+                  <td colSpan={12} className="py-12 text-center text-slate-500 text-xs align-middle">
                     No transactions match the selected criteria.
                   </td>
                 </tr>

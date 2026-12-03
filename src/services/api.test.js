@@ -46,6 +46,26 @@ test('sheet records include own pending entries while balances exclude unapprove
     assert.equal(mixed.entries.length, 3);
     assert.equal(mixed.entries.filter(isApprovedEntry).length, 1);
     assert.equal((await api.getSummary(params)).summary.netBalance, 500);
+
+    // Approval and tally must never send row-wide blank placeholders: legacy
+    // deployments can overwrite Planned/Delay array formulas with those blanks.
+    const writes = [];
+    globalThis.fetch = async input => {
+      const url = new URL(input);
+      writes.push(url);
+      return { text: async () => JSON.stringify({ success: true }) };
+    };
+    assert.equal((await api.approveEntry({ rowIndex: 7, remark: '' })).success, true);
+    assert.deepEqual(writes.map(url => Number(url.searchParams.get('columnIndex'))), [13, 15, 16]);
+    assert.ok(writes.every(url => url.searchParams.get('action') === 'updateCell' && url.searchParams.get('sheetName') === 'FMS'));
+    assert.equal(writes[2].searchParams.get('value'), '');
+    writes.length = 0;
+    assert.equal((await api.verifyTallyEntry({ rowIndex: 7 })).success, true);
+    assert.deepEqual(writes.map(url => Number(url.searchParams.get('columnIndex'))), [18, 20]);
+
+    globalThis.fetch = async () => ({ text: async () => JSON.stringify({ success: false, error: 'Write denied' }) });
+    assert.equal((await api.approveEntry({ rowIndex: 7 })).success, false);
+    assert.equal((await api.verifyTallyEntry({ rowIndex: 7 })).success, false);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalStorage === undefined) delete globalThis.localStorage;

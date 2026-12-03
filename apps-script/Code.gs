@@ -403,14 +403,48 @@ function getProtectedFormulaColumns(sheet, sheetName, colCount) {
             }
         }
         for (var c = 0; c < headerRow.length; c++) {
-            var cellText = headerRow[c] ? String(headerRow[c]).toLowerCase().trim() : "";
-            if (/\b(planned|delay)\b/.test(cellText) || /^(planned|delay)\s*\d*$/.test(cellText)) {
+            var cellText = String(headerRow[c] || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+            if (/^(planned|delay)/.test(cellText)) {
                 protectedCols[c] = true;
             }
         }
     }
 
     return protectedCols;
+}
+
+// Write only supplied input cells. Even a blank string written across an array
+// formula's output range can block expansion, so never write whole FMS rows.
+function writeInputCells(sheet, rowIndex, rowData, protectedCols) {
+    var formulas = sheet.getRange(rowIndex, 1, 1, rowData.length).getFormulas()[0];
+    for (var c = 0; c < rowData.length; c++) {
+        var value = rowData[c];
+        if (!protectedCols[c] && !formulas[c] && value !== '' && value !== null && value !== undefined) {
+            sheet.getRange(rowIndex, c + 1).setValue(value);
+        }
+    }
+}
+
+function assertWritableCell(sheet, sheetName, rowIndex, columnIndex) {
+    var protectedCols = getProtectedFormulaColumns(sheet, sheetName, columnIndex);
+    if (protectedCols[columnIndex - 1] || sheet.getRange(rowIndex, columnIndex).getFormula()) {
+        throw new Error("Cannot modify protected Planned/Delay or formula column");
+    }
+}
+
+// Formula output can extend far below the last entry. Append after input data,
+// rather than after the last calculated Planned/Delay result.
+function nextInputRow(sheet, sheetName) {
+    if (sheetName !== "FMS") return sheet.getLastRow() + 1;
+    var headerRow = getFmsLayout(sheet).headerRow;
+    var count = sheet.getLastRow() - headerRow;
+    if (count > 0) {
+        var inputs = sheet.getRange(headerRow + 1, 1, count, 11).getValues();
+        for (var r = inputs.length - 1; r >= 0; r--) {
+            if (inputs[r].some(function (v) { return v !== '' && v !== null; })) return headerRow + r + 2;
+        }
+    }
+    return headerRow + 1;
 }
 
 function doPost(e) {
@@ -444,6 +478,7 @@ function doPost(e) {
         // ============== OPTIMIZED INSERT ==============
         if (action === 'insert') {
             var rowData = JSON.parse(params.rowData);
+            if (!Array.isArray(rowData) || rowData.length === 0) throw new Error("Invalid row data");
 
             // FMS inserts are serialized so every entry gets its own PT No
             var insertLock = null;
@@ -453,47 +488,17 @@ function doPost(e) {
                 insertLock.waitLock(30000);
             }
             try {
-            var protectedCols = getProtectedFormulaColumns(sheet, sheetName, rowData.length);
+                var protectedCols = getProtectedFormulaColumns(sheet, sheetName, rowData.length);
+                var insertedRow = nextInputRow(sheet, sheetName);
+                writeInputCells(sheet, insertedRow, rowData, protectedCols);
 
-            // Never write into Planned / Delay columns so manual or array formulas stay safe
-            var hasInteriorProtected = false;
-            for (var i = 0; i < rowData.length; i++) {
-                if (protectedCols[i]) {
-                    rowData[i] = '';
+                if (sheetName === "FMS") {
+                    var layout = getFmsLayout(sheet);
+                    ptNo = formatPtNo(nextPtNumber(sheet, layout));
+                    sheet.getRange(insertedRow, layout.ptCol).setValue(ptNo);
                 }
-            }
-            while (rowData.length > 0 && (rowData[rowData.length - 1] === '' || rowData[rowData.length - 1] === null || rowData[rowData.length - 1] === undefined)) {
-                rowData.pop();
-            }
-            for (var k = 0; k < rowData.length; k++) {
-                if (protectedCols[k]) {
-                    hasInteriorProtected = true;
-                    break;
-                }
-            }
 
-            var insertedRow = null;
-            if (hasInteriorProtected) {
-                var targetRow = sheet.getLastRow() + 1;
-                for (var c = 0; c < rowData.length; c++) {
-                    if (!protectedCols[c] && rowData[c] !== '' && rowData[c] !== null && rowData[c] !== undefined) {
-                        sheet.getRange(targetRow, c + 1).setValue(rowData[c]);
-                    }
-                }
-                insertedRow = targetRow;
-            } else if (rowData.length > 0) {
-                sheet.appendRow(rowData);
-                insertedRow = sheet.getLastRow();
-            }
-
-            if (sheetName === "FMS" && insertedRow) {
-                var layout = getFmsLayout(sheet);
-                ptNo = formatPtNo(nextPtNumber(sheet, layout));
-                sheet.getRange(insertedRow, layout.ptCol).setValue(ptNo);
-            }
-
-            // Flush to ensure immediate write
-            SpreadsheetApp.flush();
+                SpreadsheetApp.flush();
             } finally {
                 if (insertLock) insertLock.releaseLock();
             }
@@ -511,16 +516,7 @@ function doPost(e) {
             }
 
             var protectedCols = getProtectedFormulaColumns(sheet, sheetName, rowData.length);
-            var range = sheet.getRange(rowIndex, 1, 1, rowData.length);
-            var existingFormulas = range.getFormulas()[0];
-
-            // Only write cells that have a new value, and never touch Planned / Delay
-            // columns or any cell that already holds a formula
-            for (var i = 0; i < rowData.length; i++) {
-                if (rowData[i] !== '' && rowData[i] !== undefined && !existingFormulas[i] && !protectedCols[i]) {
-                    sheet.getRange(rowIndex, i + 1).setValue(rowData[i]);
-                }
-            }
+            writeInputCells(sheet, rowIndex, rowData, protectedCols);
 
             SpreadsheetApp.flush();
 
@@ -537,11 +533,8 @@ function doPost(e) {
                 throw new Error("Invalid row or column index for update");
             }
 
-            var protectedCols = getProtectedFormulaColumns(sheet, sheetName, columnIndex);
+            assertWritableCell(sheet, sheetName, rowIndex, columnIndex);
             var targetCell = sheet.getRange(rowIndex, columnIndex);
-            if (protectedCols[columnIndex - 1] || targetCell.getFormula()) {
-                return jsonError("Cannot modify protected Planned/Delay or formula column");
-            }
 
             targetCell.setValue(value);
             SpreadsheetApp.flush();
@@ -576,6 +569,7 @@ function doPost(e) {
                 throw new Error("Invalid column index for marking as deleted");
             }
 
+            assertWritableCell(sheet, sheetName, rowIndex, columnIndex);
             sheet.getRange(rowIndex, columnIndex).setValue(value);
             SpreadsheetApp.flush();
 
@@ -586,14 +580,27 @@ function doPost(e) {
         else if (action === 'batchInsert') {
             var rowsData = JSON.parse(params.rowsData);
 
-            if (!Array.isArray(rowsData) || rowsData.length === 0) {
+            if (!Array.isArray(rowsData) || rowsData.length === 0 || !rowsData.every(function (row) { return Array.isArray(row) && row.length > 0; })) {
                 throw new Error("Invalid rows data for batch insert");
             }
 
-            var lastRow = sheet.getLastRow();
-            sheet.getRange(lastRow + 1, 1, rowsData.length, rowsData[0].length).setValues(rowsData);
-
-            SpreadsheetApp.flush();
+            var batchLock = LockService.getScriptLock();
+            batchLock.waitLock(30000);
+            try {
+                var targetRow = nextInputRow(sheet, sheetName);
+                var width = Math.max.apply(null, rowsData.map(function (row) { return row.length; }));
+                var protectedCols = getProtectedFormulaColumns(sheet, sheetName, width);
+                var layout = sheetName === "FMS" ? getFmsLayout(sheet) : null;
+                var nextNumber = layout ? nextPtNumber(sheet, layout) : 0;
+                for (var r = 0; r < rowsData.length; r++) {
+                    writeInputCells(sheet, targetRow + r, rowsData[r], protectedCols);
+                    if (layout) sheet.getRange(targetRow + r, layout.ptCol).setValue(formatPtNo(nextNumber + r));
+                }
+                if (layout) PropertiesService.getScriptProperties().setProperty(PT_COUNTER_KEY, String(nextNumber + rowsData.length - 1));
+                SpreadsheetApp.flush();
+            } finally {
+                batchLock.releaseLock();
+            }
 
             return jsonSuccess("Batch insert successful", { rowsInserted: rowsData.length });
         }

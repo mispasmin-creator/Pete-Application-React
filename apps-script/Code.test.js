@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const source = readFileSync(new URL('./Code.gs', import.meta.url), 'utf8');
+const protectedColumns = [12, 14, 17, 19]; // 1-based L, N, Q, S
+
+function backend() {
+  const values = Array.from({ length: 12 }, () => Array(21).fill(''));
+  values[5] = ['Timestamp', 'Name', 'Date', 'Department', 'Debit', 'Credit', 'Group Head', 'Firm', 'Reason', 'Person', 'Photo', 'Planned1', 'Actual 1', 'Delay1', 'Status', 'Remark 1', 'Planned2', 'Actual 2', 'Delay2', 'Remark 2', 'PT No'];
+  values[6][0] = 'existing entry';
+  values[6][20] = 'PT-0001';
+  // Calculated output extends beyond the last input row.
+  const formulas = new Map(protectedColumns.map(col => [`7:${col}`, '=ARRAYFORMULA(A7:A)']));
+  formulas.set('7:11', '=HYPERLINK("https://example.com", "Receipt")');
+  const writes = [];
+  const sheet = {
+    getLastRow: () => values.length,
+    getLastColumn: () => 21,
+    getRange(row, col, height = 1, width = 1) {
+      return {
+        getValues: () => Array.from({ length: height }, (_, r) => Array.from({ length: width }, (_, c) => values[row + r - 1]?.[col + c - 1] ?? '')),
+        getDisplayValues() { return this.getValues(); },
+        getFormulas: () => Array.from({ length: height }, (_, r) => Array.from({ length: width }, (_, c) => formulas.get(`${row + r}:${col + c}`) || '')),
+        getFormula: () => formulas.get(`${row}:${col}`) || '',
+        setValue(value) {
+          writes.push({ row, col, value });
+          values[row - 1] ??= Array(21).fill('');
+          values[row - 1][col - 1] = value;
+        }
+      };
+    }
+  };
+  const properties = new Map();
+  const context = vm.createContext({
+    console: { error() {} },
+    SpreadsheetApp: { openById: () => ({ getSheetByName: () => sheet }), flush() {} },
+    CacheService: { getScriptCache: () => ({ get: () => null, removeAll() {} }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: key => properties.get(key), setProperty: (key, value) => properties.set(key, value) }) },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: text => ({ setMimeType: () => JSON.parse(text) }) }
+  });
+  vm.runInContext(source, context);
+  return {
+    writes,
+    call: (action, payload) => context.doPost({ parameter: { action, sheetName: 'FMS', ...payload } })
+  };
+}
+
+test('row updates preserve Planned/Delay output cells and existing formulas', () => {
+  const { call, writes } = backend();
+  assert.equal(call('update', { rowIndex: 7, rowData: JSON.stringify(Array(21).fill('overwrite')) }).success, true);
+  assert.ok(writes.some(write => write.col === 13));
+  assert.ok(writes.every(write => ![...protectedColumns, 11].includes(write.col)));
+});
+
+for (const action of ['updateCell', 'markDeleted']) {
+  test(`${action} rejects every Planned/Delay column and formula anchor`, () => {
+    const { call, writes } = backend();
+    for (const columnIndex of [...protectedColumns, 11]) {
+      assert.equal(call(action, { rowIndex: 7, columnIndex, value: 'overwrite' }).success, false);
+    }
+    assert.equal(writes.length, 0);
+  });
+}
+
+test('insert uses the next input row and leaves formula columns untouched', () => {
+  const { call, writes } = backend();
+  const result = call('insert', { rowData: JSON.stringify(Array(20).fill('input')) });
+  assert.equal(result.success, true);
+  assert.equal(result.ptNo, 'PT-0002');
+  assert.ok(writes.every(write => write.row === 8 && !protectedColumns.includes(write.col)));
+});
+
+test('batch inserts skip formula columns and assign distinct PT numbers', () => {
+  const { call, writes } = backend();
+  assert.equal(call('batchInsert', { rowsData: JSON.stringify([Array(20).fill('first'), Array(20).fill('second')]) }).success, true);
+  assert.ok(writes.every(write => !protectedColumns.includes(write.col)));
+  assert.deepEqual(writes.filter(write => write.col === 21), [
+    { row: 8, col: 21, value: 'PT-0002' },
+    { row: 9, col: 21, value: 'PT-0003' }
+  ]);
+});

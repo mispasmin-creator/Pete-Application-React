@@ -110,7 +110,7 @@ async function postGeneric(action, sheetName, payload = {}) {
     
     if (payload.rowIndex) url.searchParams.append("rowIndex", payload.rowIndex);
     if (payload.columnIndex) url.searchParams.append("columnIndex", payload.columnIndex);
-    if (payload.value) url.searchParams.append("value", payload.value);
+    if (payload.value !== undefined && payload.value !== null) url.searchParams.append("value", payload.value);
 
     const formData = new URLSearchParams();
     if (payload.rowData) formData.append("rowData", payload.rowData);
@@ -131,6 +131,17 @@ async function postGeneric(action, sheetName, payload = {}) {
     console.warn(`Apps Script POST failed for ${action}`, err);
     return { success: false, error: err.message };
   }
+}
+
+// Send only the cells owned by this action. Older deployed backends may write
+// entire update rows, including empty placeholders over sheet formulas.
+async function updateFmsCells(rowIndex, cells) {
+  if (!rowIndex) return { success: false, error: 'Entry row not found' };
+  for (const [columnIndex, value] of cells) {
+    const result = await postGeneric('updateCell', 'FMS', { rowIndex, columnIndex, value });
+    if (!result.success) return result;
+  }
+  return { success: true };
 }
 
 /* ==========================================================================
@@ -766,6 +777,11 @@ export const api = {
     const remark1 = payload.remark || payload.remark1 || "";
     const actual1 = formatDateForSubmit(new Date());
 
+    const result = await updateFmsCells(payload.rowIndex || entry?._rowIndex, [
+      [13, actual1], [15, status], [16, remark1]
+    ]);
+    if (!result.success) return result;
+
     if (entry) {
       entry.status = status;
       entry.actual1 = actual1;
@@ -774,19 +790,6 @@ export const api = {
       setLocal(MOCK_STORAGE_KEY_ENTRIES, entries);
     }
 
-    const targetRowIndex = payload.rowIndex || entry?._rowIndex;
-    if (targetRowIndex) {
-      // Index 12 (Col M): Actual 1
-      // Index 14 (Col O): Status ("Approved" / "Rejected")
-      // Index 15 (Col P): Remark 1
-      // Planned 1 (Col L), Delay 1 (Col N), Planned 2 (Col Q), Delay 2 (Col S) are left untouched for sheet formulas.
-      const rowData = new Array(16).fill('');
-      rowData[12] = actual1;
-      rowData[14] = status;
-      rowData[15] = remark1;
-
-      await postGeneric("update", "FMS", { rowIndex: targetRowIndex, rowData: JSON.stringify(rowData) });
-    }
     return { success: true, message: `Entry ${status}` };
   },
 
@@ -800,22 +803,17 @@ export const api = {
     const remark2 = payload.remark2 || payload.remark || "Verified";
     const actual2 = formatDateForSubmit(new Date());
 
+    const result = await updateFmsCells(payload.rowIndex || entry?._rowIndex, [
+      [18, actual2], [20, remark2]
+    ]);
+    if (!result.success) return result;
+
     if (entry) {
       entry.actual2 = actual2;
       entry.remark2 = remark2;
       setLocal(MOCK_STORAGE_KEY_ENTRIES, entries);
     }
 
-    const targetRowIndex = payload.rowIndex || entry?._rowIndex;
-    if (targetRowIndex) {
-      // Index 17 (Col R): Actual 2
-      // Index 19 (Col T): Remark 2
-      const rowData = new Array(20).fill('');
-      rowData[17] = actual2;
-      rowData[19] = remark2;
-
-      await postGeneric("update", "FMS", { rowIndex: targetRowIndex, rowData: JSON.stringify(rowData) });
-    }
     return { success: true, message: "Tally Entry verified successfully" };
   },
 
