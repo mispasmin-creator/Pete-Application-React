@@ -67,18 +67,39 @@ for (const action of ['updateCell', 'markDeleted']) {
 
 test('insert uses the next input row and leaves formula columns untouched', () => {
   const { call, writes } = backend();
-  const result = call('insert', { rowData: JSON.stringify(Array(20).fill('input')) });
+  const result = call('insert', { rowData: JSON.stringify([...Array(20).fill('input'), 'PT-0253']) });
   assert.equal(result.success, true);
-  assert.equal(result.ptNo, 'PT-0002');
+  assert.equal(result.ptNo, 'PT-0253');
   assert.ok(writes.every(write => write.row === 8 && !protectedColumns.includes(write.col)));
 });
 
-test('batch inserts skip formula columns and assign distinct PT numbers', () => {
+test('batch inserts skip formula columns and preserve app-generated PT numbers', () => {
   const { call, writes } = backend();
-  assert.equal(call('batchInsert', { rowsData: JSON.stringify([Array(20).fill('first'), Array(20).fill('second')]) }).success, true);
+  assert.equal(call('batchInsert', { rowsData: JSON.stringify([[...Array(20).fill('first'), 'PT-0253'], [...Array(20).fill('second'), 'PT-0254']]) }).success, true);
   assert.ok(writes.every(write => !protectedColumns.includes(write.col)));
   assert.deepEqual(writes.filter(write => write.col === 21), [
-    { row: 8, col: 21, value: 'PT-0002' },
-    { row: 9, col: 21, value: 'PT-0003' }
+    { row: 8, col: 21, value: 'PT-0253' },
+    { row: 9, col: 21, value: 'PT-0254' }
   ]);
+});
+
+test('missing or duplicate app PT numbers are rejected before any row is written', () => {
+  const { call, writes } = backend();
+  assert.equal(call('insert', { rowData: JSON.stringify(Array(11).fill('input')) }).success, false);
+  const duplicate = call('insert', { rowData: JSON.stringify([...Array(20).fill('input'), 'PT-0001']) });
+  assert.match(duplicate.error, /PT_NUMBER_CONFLICT/);
+  assert.equal(call('batchInsert', { rowsData: JSON.stringify([
+    [...Array(20).fill('first'), 'PT-0253'], [...Array(20).fill('second'), 'PT-0253']
+  ]) }).success, false);
+  assert.equal(writes.length, 0);
+});
+
+test('missing PT cell can be filled by app and existing PT is preserved', () => {
+  const { call, writes } = backend();
+  assert.match(call('updateCell', { rowIndex: 8, columnIndex: 21, value: 'PT-0001' }).error, /PT_NUMBER_CONFLICT/);
+  assert.equal(writes.length, 0);
+  assert.equal(call('updateCell', { rowIndex: 8, columnIndex: 21, value: 'PT-0253' }).success, true);
+  assert.equal(call('updateCell', { rowIndex: 8, columnIndex: 21, value: 'PT-0254' }).ptNo, 'PT-0253');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].value, 'PT-0253');
 });

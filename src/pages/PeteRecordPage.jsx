@@ -59,6 +59,7 @@ export default function PeteRecordPage() {
     try {
       const params = {
         limit: 100000, // fetch all matching rows; paging is done in the table below
+        status: 'Approved',
         force: force === true,
         search,
         startDate,
@@ -71,7 +72,7 @@ export default function PeteRecordPage() {
 
       const res = await api.getEntries(params);
       if (res.success && res.entries) {
-        const filtered = res.entries;
+        const filtered = res.entries.filter(entry => entry.status === 'Approved');
 
         // Compute running balance on frontend: sort oldest→newest, calculate, then re-sort newest→oldest for display
         const sortedOldFirst = [...filtered].sort((a, b) => {
@@ -244,7 +245,7 @@ export default function PeteRecordPage() {
     [search, startDate, endDate, department, groupHead, personName, firmNameFilter, userNameFilter].join('|')
   );
 
-  // Pending and rejected records are visible but do not affect approved balances.
+  // The record table, totals and exports include HOD-approved entries only.
   const approvedEntries = displayEntries.filter(isApprovedEntry);
   const totalCredit = approvedEntries.reduce((sum, e) => sum + (parseFloat(e.creditAmount) || 0), 0);
   const totalDebit = approvedEntries.reduce((sum, e) => sum + (parseFloat(e.debitAmount) || 0), 0);
@@ -438,7 +439,7 @@ export default function PeteRecordPage() {
 
       {/* TABLE DATA */}
       <p className="text-xs text-slate-500">
-        All approval statuses are shown. Totals and running balances include approved entries only.
+        Only HOD-approved entries are shown. Totals and running balances include these entries only.
       </p>
       <div className="bg-white border border-slate-200 rounded-2xl shadow-md overflow-hidden">
         <div className="overflow-x-auto max-h-[calc(100vh-320px)] min-h-[380px] overflow-y-auto">

@@ -135,21 +135,8 @@ function fetchSheetData(sheetName) {
     }
 }
 
-// ---- PT No (unique sequential entry number, FMS column U "PT No") ----
-var PT_PREFIX = "PT-";
-var PT_COUNTER_KEY = "PT_COUNTER";
+// ---- App-supplied PT No (FMS column U) ----
 var PT_DEFAULT_COL = 21; // 1-based: column U
-
-function formatPtNo(n) {
-    var s = String(n);
-    while (s.length < 4) s = "0" + s;
-    return PT_PREFIX + s;
-}
-
-function parsePtNo(value) {
-    var m = /^PT-(\d+)$/i.exec(String(value || "").trim());
-    return m ? parseInt(m[1], 10) : 0;
-}
 
 // Returns { headerRow (1-based), ptCol (1-based) } for the FMS sheet
 function getFmsLayout(sheet) {
@@ -178,69 +165,19 @@ function getFmsLayout(sheet) {
     return { headerRow: headerRow, ptCol: ptCol };
 }
 
-// Highest PT number already written in the sheet
-function getMaxPtInSheet(sheet, layout) {
-    var lastRow = sheet.getLastRow();
-    if (lastRow <= layout.headerRow) return 0;
-    var values = sheet.getRange(layout.headerRow + 1, layout.ptCol, lastRow - layout.headerRow, 1).getDisplayValues();
-    var max = 0;
-    for (var i = 0; i < values.length; i++) {
-        var n = parsePtNo(values[i][0]);
-        if (n > max) max = n;
-    }
-    return max;
-}
-
-// Next number from the stored counter; never lower than what the sheet already holds,
-// so a missing/reset counter can never hand out a duplicate. Call while holding the lock.
-function nextPtNumber(sheet, layout) {
-    var props = PropertiesService.getScriptProperties();
-    var counter = parseInt(props.getProperty(PT_COUNTER_KEY), 10) || 0;
-    var next = Math.max(counter, getMaxPtInSheet(sheet, layout)) + 1;
-    props.setProperty(PT_COUNTER_KEY, String(next));
-    return next;
-}
-
-// Run ONCE from the Apps Script editor: gives every existing entry without a PT No
-// a number in sheet row order (top to bottom). Rows that already have one are left alone,
-// so running it again is safe.
-function backfillPtNumbers() {
-    var lock = LockService.getScriptLock();
-    lock.waitLock(30000);
-    try {
-        var sheet = getSpreadsheet().getSheetByName("FMS");
-        var layout = getFmsLayout(sheet);
-        var lastRow = sheet.getLastRow();
-        if (lastRow <= layout.headerRow) return;
-
-        var rowCount = lastRow - layout.headerRow;
-        // Entry columns A..K (Timestamp .. Photo) decide whether a row is a real entry
-        var entryCells = sheet.getRange(layout.headerRow + 1, 1, rowCount, 11).getDisplayValues();
-        var ptRange = sheet.getRange(layout.headerRow + 1, layout.ptCol, rowCount, 1);
-        var ptValues = ptRange.getDisplayValues();
-
-        var counter = Math.max(
-            parseInt(PropertiesService.getScriptProperties().getProperty(PT_COUNTER_KEY), 10) || 0,
-            getMaxPtInSheet(sheet, layout)
-        );
-
-        var assigned = 0;
-        for (var i = 0; i < rowCount; i++) {
-            var isEntry = entryCells[i].some(function (v) { return String(v).trim() !== ""; });
-            if (!isEntry || String(ptValues[i][0]).trim() !== "") continue;
-            counter++;
-            ptValues[i][0] = formatPtNo(counter);
-            assigned++;
-        }
-
-        ptRange.setValues(ptValues);
-        PropertiesService.getScriptProperties().setProperty(PT_COUNTER_KEY, String(counter));
-        SpreadsheetApp.flush();
-        invalidateSheetCache("FMS");
-        console.log("PT No backfill done. Assigned: " + assigned + ", last number: " + formatPtNo(counter));
-    } finally {
-        lock.releaseLock();
-    }
+// Validate app-generated numbers under the insert lock before writing any cells.
+function validatePtNumbers(sheet, layout, rows) {
+    var count = sheet.getLastRow() - layout.headerRow;
+    var existing = count > 0 ? sheet.getRange(layout.headerRow + 1, layout.ptCol, count, 1).getDisplayValues() : [];
+    var seen = {};
+    existing.forEach(function (row) { seen[String(row[0]).trim().toUpperCase()] = true; });
+    return rows.map(function (row) {
+        var ptNo = String(row[layout.ptCol - 1] || "").trim();
+        if (!/^PT-\d{4,}$/.test(ptNo)) throw new Error("App-generated PT number is required");
+        if (seen[ptNo]) throw new Error("PT_NUMBER_CONFLICT: " + ptNo);
+        seen[ptNo] = true;
+        return ptNo;
+    });
 }
 
 // ---- One-time fix for old FMS dates ----
@@ -480,7 +417,7 @@ function doPost(e) {
             var rowData = JSON.parse(params.rowData);
             if (!Array.isArray(rowData) || rowData.length === 0) throw new Error("Invalid row data");
 
-            // FMS inserts are serialized so every entry gets its own PT No
+            // Serialize inserts so duplicate app-generated PT numbers are rejected safely
             var insertLock = null;
             var ptNo = null;
             if (sheetName === "FMS") {
@@ -488,15 +425,12 @@ function doPost(e) {
                 insertLock.waitLock(30000);
             }
             try {
+                if (sheetName === "FMS") {
+                    ptNo = validatePtNumbers(sheet, getFmsLayout(sheet), [rowData])[0];
+                }
                 var protectedCols = getProtectedFormulaColumns(sheet, sheetName, rowData.length);
                 var insertedRow = nextInputRow(sheet, sheetName);
                 writeInputCells(sheet, insertedRow, rowData, protectedCols);
-
-                if (sheetName === "FMS") {
-                    var layout = getFmsLayout(sheet);
-                    ptNo = formatPtNo(nextPtNumber(sheet, layout));
-                    sheet.getRange(insertedRow, layout.ptCol).setValue(ptNo);
-                }
 
                 SpreadsheetApp.flush();
             } finally {
@@ -536,8 +470,26 @@ function doPost(e) {
             assertWritableCell(sheet, sheetName, rowIndex, columnIndex);
             var targetCell = sheet.getRange(rowIndex, columnIndex);
 
-            targetCell.setValue(value);
-            SpreadsheetApp.flush();
+            if (sheetName === 'FMS' && columnIndex === getFmsLayout(sheet).ptCol) {
+                var ptLock = LockService.getScriptLock();
+                ptLock.waitLock(30000);
+                try {
+                    var existingPt = String(targetCell.getDisplayValues()[0][0]).trim();
+                    if (existingPt) return jsonSuccess('PT number already assigned', { ptNo: existingPt });
+                    var layout = getFmsLayout(sheet);
+                    if (rowIndex <= layout.headerRow) throw new Error('Invalid PT entry row');
+                    var ptRow = [];
+                    ptRow[layout.ptCol - 1] = value;
+                    validatePtNumbers(sheet, layout, [ptRow]);
+                    targetCell.setValue(value);
+                    SpreadsheetApp.flush();
+                } finally {
+                    ptLock.releaseLock();
+                }
+            } else {
+                targetCell.setValue(value);
+                SpreadsheetApp.flush();
+            }
 
             return jsonSuccess("Cell updated successfully");
         }
@@ -591,12 +543,10 @@ function doPost(e) {
                 var width = Math.max.apply(null, rowsData.map(function (row) { return row.length; }));
                 var protectedCols = getProtectedFormulaColumns(sheet, sheetName, width);
                 var layout = sheetName === "FMS" ? getFmsLayout(sheet) : null;
-                var nextNumber = layout ? nextPtNumber(sheet, layout) : 0;
+                if (layout) validatePtNumbers(sheet, layout, rowsData);
                 for (var r = 0; r < rowsData.length; r++) {
                     writeInputCells(sheet, targetRow + r, rowsData[r], protectedCols);
-                    if (layout) sheet.getRange(targetRow + r, layout.ptCol).setValue(formatPtNo(nextNumber + r));
                 }
-                if (layout) PropertiesService.getScriptProperties().setProperty(PT_COUNTER_KEY, String(nextNumber + rowsData.length - 1));
                 SpreadsheetApp.flush();
             } finally {
                 batchLock.releaseLock();

@@ -212,9 +212,11 @@ function mapRowsToEntries(rows) {
       photoUrl: row[photoIdx] ? row[photoIdx].toString() : "",
       runningBalance: parseFloat(row[balIdx]) || 0,
       remarks: row[remarkIdx] ? row[remarkIdx].toString() : "",
+      planned1: row[11] ? row[11].toString().trim() : "",
       actual1: row[12] ? row[12].toString() : "",
       status: row[14] ? row[14].toString() : (row[12] ? "Approved" : "Pending"),
       remark1: row[15] ? row[15].toString() : "",
+      planned2: row[16] ? row[16].toString().trim() : "",
       actual2: row[17] ? row[17].toString() : "",
       remark2: row[19] ? row[19].toString() : "",
       createdBy: row[nameIdx] ? row[nameIdx].toString() : "user@pete.com",
@@ -381,7 +383,49 @@ function formatDisplayDate(val) {
 /* ==========================================================================
    API EXPORT
    ========================================================================== */
+function nextPtNoFromRows(rows) {
+  const highest = mapRowsToEntries(rows).reduce((max, entry) => {
+    const match = /^PT-(\d+)$/i.exec(entry.ptNo);
+    return match ? Math.max(max, Number(match[1])) : max;
+  }, 0);
+  return `PT-${String(highest + 1).padStart(4, '0')}`;
+}
+
 export const api = {
+
+  getNextPtNumber: async () => {
+    const rows = await fetchSheetDataFresh('FMS');
+    if (!rows) return { success: false, error: 'Could not read PT numbers.' };
+    return { success: true, ptNo: nextPtNoFromRows(rows) };
+  },
+
+  assignMissingPtNumbers: async () => {
+    let assigned = 0;
+    const rows = await fetchSheetDataFresh('FMS');
+    if (!rows) return { success: false, error: 'Could not read sheet PT numbers.' };
+    const missing = mapRowsToEntries(rows).filter(entry => !entry.ptNo && rows[entry._rowIndex - 1].slice(0, 11).some(value => value !== '' && value !== null && value !== undefined));
+    for (const entry of missing) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const latestRows = await fetchSheetDataFresh('FMS');
+        if (!latestRows) return { success: false, assigned, error: 'Could not refresh PT numbers. Please retry.' };
+        const entries = mapRowsToEntries(latestRows);
+        if (entries.find(item => item._rowIndex === entry._rowIndex)?.ptNo) break;
+        const highest = entries.reduce((max, item) => {
+          const match = /^PT-(\d+)$/i.exec(item.ptNo);
+          return match ? Math.max(max, Number(match[1])) : max;
+        }, 0);
+        const ptNo = `PT-${String(highest + 1).padStart(4, '0')}`;
+        const result = await postGeneric('updateCell', 'FMS', { rowIndex: entry._rowIndex, columnIndex: 21, value: ptNo });
+        if (!result.success) {
+          if (result.error?.includes('PT_NUMBER_CONFLICT') && attempt < 2) continue;
+          return { success: false, assigned, error: result.error || 'Could not save PT number.' };
+        }
+        assigned++;
+        break;
+      }
+    }
+    return { success: true, assigned };
+  },
 
   getMasterData: async () => {
     let data = [];
@@ -713,24 +757,40 @@ export const api = {
       photoUrlStr                                            // 10: Photo (Google Drive Link)
     ];
 
-    // Apps Script assigns the sequential PT No (column U) and returns it
-    const insertRes = await postGeneric("insert", "FMS", { rowData: JSON.stringify(rowData) });
-    const ptNo = (insertRes && insertRes.ptNo) || "";
+    // Generate from all sheet entries, including entries hidden by user filters.
+    // Read again after a collision caused by another user's simultaneous submit.
+    let ptNo;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const rows = await fetchSheetDataFresh('FMS');
+      if (!rows) return { success: false, error: 'PT number generate karne ke liye sheet read nahi hui. Dobara try karein.' };
+      ptNo = nextPtNoFromRows(rows);
+      rowData[20] = ptNo; // Column U; JSON gaps leave workflow columns untouched.
+      const result = await postGeneric('insert', 'FMS', { rowData: JSON.stringify(rowData) });
+      if (!result.success) {
+        if (result.error?.includes('PT_NUMBER_CONFLICT') && attempt < 2) continue;
+        return { success: false, error: result.error || 'Entry save nahi hui.' };
+      }
+      if (result.ptNo && result.ptNo !== ptNo) {
+        return { success: false, error: `Entry ${result.ptNo} save hui, lekin Apps Script ne app ka PT number badal diya. Apps Script deployment update karein; entry dobara submit na karein.` };
+      }
+      break;
+    }
 
     const entry = {
       id,
       ptNo,
       timestamp: rowData[0],
-      firmName: rowData[1],
+      name: payload.name || '',
+      firmName: payload.firmName || '',
       date: rowData[2],
-      debitAmount: rowData[3],
-      creditAmount: rowData[4],
-      reason: rowData[5],
-      groupHead: rowData[6],
-      photoUrl: rowData[7],
-      runningBalance: rowData[8],
-      remarks: rowData[9],
-      status: "Approved",
+      debitAmount: numDebit,
+      creditAmount: numCredit,
+      reason: payload.reason || '',
+      groupHead: payload.groupHead || '',
+      photoUrl: photoUrlStr,
+      runningBalance: newRunningBalance,
+      remarks: payload.remarks || '',
+      status: "Pending",
       createdBy: payload.createdBy || "user@pete.com",
       department: payload.department || "Factory",
       personName: payload.personName || ""

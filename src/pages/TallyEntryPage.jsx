@@ -17,7 +17,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { toViewUrl } from '../utils/driveUrl';
-import { formatMDY } from '../utils/dateFormat';
+import { formatMDY, formatPlannedDate } from '../utils/dateFormat';
 import Pagination, { usePagination } from '../components/Pagination';
 
 export default function TallyEntryPage() {
@@ -266,6 +266,7 @@ export default function TallyEntryPage() {
                 <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Firm Name</th>
                 <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Name (User / Person)</th>
                 <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Date</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Planned 2</th>
                 <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Debit (Out)</th>
                 <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Credit (In)</th>
                 <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Reason / Description</th>
@@ -280,7 +281,7 @@ export default function TallyEntryPage() {
             <tbody className="divide-y divide-slate-100 text-xs">
               {loading ? (
                 <tr>
-                  <td colSpan={13} className="py-12 text-center text-slate-500 align-middle">
+                  <td colSpan={activeTab === 'history' ? 14 : 13} className="py-12 text-center text-slate-500 align-middle">
                     <div className="inline-flex items-center space-x-2">
                       <div className="w-4 h-4 border-2 border-teal-500/30 border-t-teal-500 rounded-full animate-spin" />
                       <span>Loading entries...</span>
@@ -302,6 +303,9 @@ export default function TallyEntryPage() {
                     </td>
                     <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap align-middle">
                       {formatMDY(entry.date)}
+                    </td>
+                    <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap align-middle">
+                      {formatPlannedDate(entry.planned2)}
                     </td>
                     <td className="py-3.5 px-4 text-right font-bold text-rose-500 whitespace-nowrap align-middle tabular-nums">
                       {entry.debitAmount > 0 ? formatCurrency(entry.debitAmount) : '-'}
@@ -398,7 +402,7 @@ export default function TallyEntryPage() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={13} className="py-12 text-center text-slate-400 text-xs align-middle">
+                  <td colSpan={activeTab === 'history' ? 14 : 13} className="py-12 text-center text-slate-400 text-xs align-middle">
                     No entries found in {activeTab === 'pending' ? 'Pending Tally Verification' : 'Verification History'}.
                   </td>
                 </tr>
@@ -426,6 +430,7 @@ export default function TallyEntryPage() {
               <div><span className="text-slate-500 font-medium">PT No:</span> <p className="font-bold text-emerald-700 mt-0.5">{selectedEntry.ptNo || '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Firm Name:</span> <p className="font-bold text-slate-900 mt-0.5">{selectedEntry.firmName || '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Date:</span> <p className="font-bold text-slate-900 mt-0.5">{formatMDY(selectedEntry.date)}</p></div>
+              <div><span className="text-slate-500 font-medium">Planned 2:</span> <p className="font-bold text-slate-900 mt-0.5">{formatPlannedDate(selectedEntry.planned2)}</p></div>
               <div><span className="text-slate-500 font-medium">Debit Amount (Out):</span> <p className="font-extrabold text-rose-500 mt-0.5">{selectedEntry.debitAmount > 0 ? formatCurrency(selectedEntry.debitAmount) : '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Credit Amount (In):</span> <p className="font-extrabold text-emerald-600 mt-0.5">{selectedEntry.creditAmount > 0 ? formatCurrency(selectedEntry.creditAmount) : '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Group Head:</span> <p className="font-semibold text-slate-900 mt-0.5">{selectedEntry.groupHead || '-'}</p></div>

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { ShieldCheck, CheckCircle, AlertCircle, RefreshCw, Check, X, Clock, History, Eye, FileText, ExternalLink, Search, Filter } from 'lucide-react';
 import { api } from '../services/api';
 import { toViewUrl } from '../utils/driveUrl';
-import { formatMDY } from '../utils/dateFormat';
+import { formatMDY, formatPlannedDate } from '../utils/dateFormat';
 import Pagination, { usePagination } from '../components/Pagination';
 
 export default function HODApprovalPage() {
@@ -11,6 +11,7 @@ export default function HODApprovalPage() {
   const [entries, setEntries] = useState([]);
   const [historyEntries, setHistoryEntries] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [assigningPt, setAssigningPt] = useState(false);
   const [actionLoading, setActionLoading] = useState(null);
   const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
   const [selectedEntry, setSelectedEntry] = useState(null);
@@ -45,6 +46,19 @@ export default function HODApprovalPage() {
   const showToast = (message, type = 'success') => {
     setToast({ show: true, message, type });
     setTimeout(() => setToast({ show: false, message: '', type: 'success' }), 3000);
+  };
+
+  const handleMissingPtNumbers = async () => {
+    setAssigningPt(true);
+    try {
+      const result = await api.assignMissingPtNumbers();
+      await fetchEntries(true);
+      showToast(result.success ? `${result.assigned} missing PT numbers saved.` : result.error, result.success ? 'success' : 'error');
+    } catch {
+      showToast('Could not save PT numbers. Please retry.', 'error');
+    } finally {
+      setAssigningPt(false);
+    }
   };
 
   const handleApprove = async (entry, customRemark = '') => {
@@ -144,13 +158,25 @@ export default function HODApprovalPage() {
             Review and approve or reject newly created petty cash entries.
           </p>
         </div>
-        <button 
+        <div className="flex flex-wrap items-center gap-2">
+        {[...entries, ...historyEntries].some(entry => !entry.ptNo) && (
+          <button
+            onClick={handleMissingPtNumbers}
+            disabled={assigningPt || loading}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
+          >
+            {assigningPt ? 'Saving PT Numbers...' : 'Generate Missing PT Numbers'}
+          </button>
+        )}
+        <button
           onClick={() => fetchEntries(true)}
+          disabled={assigningPt || loading}
           className="flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-600 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors border border-slate-200 shadow-sm"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-emerald-600' : ''}`} />
           Refresh Data
         </button>
+        </div>
       </div>
 
       {/* TABS NAVIGATION */}
@@ -263,6 +289,7 @@ export default function HODApprovalPage() {
                   <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Firm Name</th>
                   <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Name (User / Person)</th>
                   <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Date</th>
+                  <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Planned 1</th>
                   <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Debit (Out)</th>
                   <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Credit (In)</th>
                   <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Reason</th>
@@ -276,7 +303,7 @@ export default function HODApprovalPage() {
               <tbody className="divide-y divide-slate-100 text-xs">
                 {loading ? (
                   <tr>
-                    <td colSpan={12} className="py-12 text-center text-slate-500 align-middle">
+                    <td colSpan={13} className="py-12 text-center text-slate-500 align-middle">
                       <div className="inline-flex items-center space-x-2">
                         <div className="w-4 h-4 border-2 border-amber-500/30 border-t-amber-500 rounded-full animate-spin" />
                         <span>Loading HOD approval entries...</span>
@@ -305,6 +332,9 @@ export default function HODApprovalPage() {
                         </td>
                         <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap align-middle">
                           {formatMDY(entry.date)}
+                        </td>
+                        <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap align-middle">
+                          {formatPlannedDate(entry.planned1)}
                         </td>
                         <td className="py-3.5 px-4 text-right font-bold text-rose-500 whitespace-nowrap align-middle tabular-nums">
                           {entry.debitAmount > 0 ? formatCurrency(entry.debitAmount) : '-'}
@@ -391,7 +421,7 @@ export default function HODApprovalPage() {
                   })
                 ) : (
                   <tr>
-                    <td colSpan={12} className="py-12 text-center text-slate-500 text-xs align-middle">
+                    <td colSpan={13} className="py-12 text-center text-slate-500 text-xs align-middle">
                       No pending entries found for HOD approval.
                     </td>
                   </tr>
@@ -414,6 +444,7 @@ export default function HODApprovalPage() {
                   <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Firm Name</th>
                   <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Name (User / Person)</th>
                   <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Date</th>
+                  <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Planned 1</th>
                   <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Debit (Out)</th>
                   <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Credit (In)</th>
                   <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Reason</th>
@@ -440,6 +471,9 @@ export default function HODApprovalPage() {
                       </td>
                       <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap align-middle">
                         {formatMDY(entry.date)}
+                      </td>
+                      <td className="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap align-middle">
+                        {formatPlannedDate(entry.planned1)}
                       </td>
                       <td className="py-3.5 px-4 text-right font-bold text-rose-500 whitespace-nowrap align-middle tabular-nums">
                         {entry.debitAmount > 0 ? formatCurrency(entry.debitAmount) : '-'}
@@ -520,7 +554,7 @@ export default function HODApprovalPage() {
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={12} className="py-12 text-center text-slate-500 text-xs align-middle">
+                    <td colSpan={13} className="py-12 text-center text-slate-500 text-xs align-middle">
                       No approval history records available yet.
                     </td>
                   </tr>
@@ -551,6 +585,7 @@ export default function HODApprovalPage() {
               <div><span className="text-slate-500 font-medium">PT No:</span> <p className="font-bold text-emerald-700 mt-0.5">{selectedEntry.ptNo || '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Firm Name:</span> <p className="font-bold text-slate-900 mt-0.5">{selectedEntry.firmName || '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Date:</span> <p className="font-bold text-slate-900 mt-0.5">{formatMDY(selectedEntry.date)}</p></div>
+              <div><span className="text-slate-500 font-medium">Planned 1:</span> <p className="font-bold text-slate-900 mt-0.5">{formatPlannedDate(selectedEntry.planned1)}</p></div>
               <div><span className="text-slate-500 font-medium">Debit Amount (Out):</span> <p className="font-extrabold text-rose-500 mt-0.5">{selectedEntry.debitAmount > 0 ? formatCurrency(selectedEntry.debitAmount) : '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Credit Amount (In):</span> <p className="font-extrabold text-emerald-600 mt-0.5">{selectedEntry.creditAmount > 0 ? formatCurrency(selectedEntry.creditAmount) : '-'}</p></div>
               <div><span className="text-slate-500 font-medium">Group Head:</span> <p className="font-semibold text-slate-900 mt-0.5">{selectedEntry.groupHead || '-'}</p></div>

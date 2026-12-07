@@ -1,3 +1,19 @@
+// Planned cells come directly from Sheets: text is already in sheet format.
+// Convert ISO Date cells to local date/time without dropping the planned time.
+export function formatPlannedDate(val) {
+  if (!val) return '-';
+  const str = String(val).replace(/^'/, '').trim();
+  if (!str) return '-';
+  if (/^\d{4}-\d{2}-\d{2}T/.test(str)) {
+    const date = new Date(str);
+    if (!Number.isNaN(date.getTime())) {
+      const pad = value => String(value).padStart(2, '0');
+      return `${pad(date.getMonth() + 1)}-${pad(date.getDate())}-${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    }
+  }
+  return str;
+}
+
 // Display any date the app holds as MM-DD-YYYY (keeping a time part if present).
 // Entries store dates as DD-MM-YYYY [HH:mm:ss]; sheet Date cells may arrive as ISO strings.
 export function formatMDY(val) {

@@ -45,6 +45,10 @@ test('sheet records include own pending entries while balances exclude unapprove
     const mixed = await api.getEntries({ ...params, force: true });
     assert.equal(mixed.entries.length, 3);
     assert.equal(mixed.entries.filter(isApprovedEntry).length, 1);
+    const approvedRecords = await api.getEntries({ ...params, status: 'Approved' });
+    assert.equal(approvedRecords.totalCount, 1);
+    assert.equal(approvedRecords.entries[0].name, 'Rajendra Kumar');
+    assert.equal(approvedRecords.entries[0].creditAmount, 500);
     assert.equal((await api.getSummary(params)).summary.netBalance, 500);
 
     // Approval and tally must never send row-wide blank placeholders: legacy
@@ -62,6 +66,62 @@ test('sheet records include own pending entries while balances exclude unapprove
     writes.length = 0;
     assert.equal((await api.verifyTallyEntry({ rowIndex: 7 })).success, true);
     assert.deepEqual(writes.map(url => Number(url.searchParams.get('columnIndex'))), [18, 20]);
+
+    // Generation uses the full fresh sheet, not cached/user-filtered records.
+    const numbered = (ptNo) => [...row('Another User'), '', '', '', '', '', ptNo];
+    let currentRows = [headers, numbered('PT-0252'), numbered('PT-0001'), row('No PT Yet')];
+    currentRows[1][11] = '12/05/2026 15:44:00';
+    currentRows[1][16] = '2026-12-07T07:09:00.000Z';
+    const submittedRows = [];
+    globalThis.fetch = async (input, options) => {
+      if (options.method === 'GET') {
+        return { text: async () => JSON.stringify({ success: true, data: currentRows }) };
+      }
+      const submitted = JSON.parse(options.body.get('rowData'));
+      submittedRows.push(submitted);
+      if (submittedRows.length === 1) {
+        currentRows.push(numbered('PT-0253'));
+        return { text: async () => JSON.stringify({ success: false, error: 'PT_NUMBER_CONFLICT: PT-0253' }) };
+      }
+      return { text: async () => JSON.stringify({ success: true, ptNo: submitted[20] }) };
+    };
+    assert.equal((await api.getNextPtNumber()).ptNo, 'PT-0253');
+    assert.equal(submittedRows.length, 0);
+    const created = await api.createEntry({ name: 'Rajendra Kumar', firmName: 'Pmmpl', date: '2026-12-07', debitAmount: 100 });
+    assert.equal(created.success, true);
+    assert.equal(created.ptNo, 'PT-0254');
+    assert.deepEqual(submittedRows.map(row => row[20]), ['PT-0253', 'PT-0254']);
+    assert.ok(submittedRows.every(row => row.slice(11, 20).every(cell => cell === null)));
+    assert.equal(created.entry.firmName, 'Pmmpl');
+
+    const repairWrites = [];
+    // Persist the generated number so every UI reads the same identifier.
+    globalThis.fetch = async (input, options) => {
+      const url = new URL(input);
+      if (options.method === 'GET') return { text: async () => JSON.stringify({ success: true, data: currentRows }) };
+      repairWrites.push(url);
+      const index = Number(url.searchParams.get('rowIndex')) - 1;
+      currentRows[index][20] = url.searchParams.get('value');
+      return { text: async () => JSON.stringify({ success: true }) };
+    };
+    assert.equal((await api.assignMissingPtNumbers()).assigned, 1);
+    assert.equal(repairWrites[0].searchParams.get('value'), 'PT-0254');
+    const repaired = await api.getEntries({ force: true, limit: 100000 });
+    assert.equal(repaired.entries.find(entry => entry.name === 'No PT Yet').ptNo, 'PT-0254');
+    assert.equal(repaired.entries.find(entry => entry.ptNo === 'PT-0252').planned1, '12/05/2026 15:44:00');
+    assert.equal(repaired.entries.find(entry => entry.ptNo === 'PT-0252').planned2, '2026-12-07T07:09:00.000Z');
+    assert.equal((await api.assignMissingPtNumbers()).assigned, 0);
+    assert.equal(repairWrites.length, 1);
+
+    const storedBeforeFailure = storage.get('pete_cash_entries');
+    globalThis.fetch = async (input, options) => ({ text: async () => JSON.stringify(
+      options.method === 'GET' ? { success: true, data: currentRows } : { success: false, error: 'Write denied' }
+    ) });
+    assert.equal((await api.createEntry({ date: '2026-12-07', debitAmount: 100 })).success, false);
+    assert.equal(storage.get('pete_cash_entries'), storedBeforeFailure);
+
+    globalThis.fetch = async () => ({ text: async () => JSON.stringify({ success: false, error: 'Read denied' }) });
+    assert.equal((await api.createEntry({ date: '2026-12-07', debitAmount: 100 })).success, false);
 
     globalThis.fetch = async () => ({ text: async () => JSON.stringify({ success: false, error: 'Write denied' }) });
     assert.equal((await api.approveEntry({ rowIndex: 7 })).success, false);

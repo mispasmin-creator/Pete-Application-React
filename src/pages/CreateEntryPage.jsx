@@ -84,9 +84,22 @@ export default function CreateEntryPage() {
   const [submitting, setSubmitting] = useState(false);
   const [successToast, setSuccessToast] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
+  const [ptPreview, setPtPreview] = useState('Loading...');
 
   const [userName, setUserName] = useState(user?.name || user?.username || '');
   const [userList, setUserList] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    api.getNextPtNumber()
+      .then(result => {
+        if (active) setPtPreview(result.success ? result.ptNo : 'Unavailable');
+      })
+      .catch(() => {
+        if (active) setPtPreview('Unavailable');
+      });
+    return () => { active = false; };
+  }, []);
 
   // Fetch current latest balance and master data on load
   useEffect(() => {
@@ -206,6 +219,7 @@ export default function CreateEntryPage() {
       const res = await api.createEntry(payload);
 
       if (res.success) {
+        setPtPreview(res.ptNo || 'Unavailable');
         setSuccessToast({
           message: res.ptNo ? `Pete Entry ${res.ptNo} created successfully!` : 'Pete Entry created successfully!',
           balance: res.balance !== undefined ? res.balance : liveBalancePreview
@@ -256,6 +270,10 @@ export default function CreateEntryPage() {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white/80 p-5 rounded-2xl border border-slate-200 backdrop-blur-md shadow-sm">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Create Pete Entry</h1>
+          <p className="mt-2 inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700" aria-live="polite">
+            <span>{successToast ? 'Pete No:' : 'Next Pete No:'}</span>
+            <span className="font-extrabold tabular-nums">{ptPreview}</span>
+          </p>
           <p className="text-xs text-slate-500 mt-0.5">Record incoming credit or outgoing cash debit</p>
         </div>
 
