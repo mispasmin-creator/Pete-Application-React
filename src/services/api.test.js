@@ -42,6 +42,8 @@ test('sheet records include own pending entries while balances exclude unapprove
     assert.equal((await api.getSummary(params)).summary.netBalance, 0);
 
     rows = [headers, row('Rajendra Kumar', 'Approved', 0, 500), row('Rajendra Kumar', 'Pending', 200), row('Rajendra Kumar', 'Rejected', 300), row('Arjun Sahoo', 'Approved', 900)];
+    rows[3][12] = '12/03/2026 16:31:00'; // Rejected entries also have an HOD action date.
+    rows[3][17] = '12/04/2026 16:31:00'; // Even old tally history must exclude them.
     const mixed = await api.getEntries({ ...params, force: true });
     assert.equal(mixed.entries.length, 3);
     assert.equal(mixed.entries.filter(isApprovedEntry).length, 1);
@@ -54,18 +56,58 @@ test('sheet records include own pending entries while balances exclude unapprove
     // Approval and tally must never send row-wide blank placeholders: legacy
     // deployments can overwrite Planned/Delay array formulas with those blanks.
     const writes = [];
-    globalThis.fetch = async input => {
+    globalThis.fetch = async (input, options) => {
+      if (options.method === 'GET') return { text: async () => JSON.stringify({ success: true, data: rows }) };
       const url = new URL(input);
       writes.push(url);
       return { text: async () => JSON.stringify({ success: true }) };
     };
     assert.equal((await api.approveEntry({ rowIndex: 7, remark: '' })).success, true);
-    assert.deepEqual(writes.map(url => Number(url.searchParams.get('columnIndex'))), [13, 15, 16]);
+    assert.deepEqual(writes.map(url => Number(url.searchParams.get('columnIndex'))), [16, 13, 15]);
     assert.ok(writes.every(url => url.searchParams.get('action') === 'updateCell' && url.searchParams.get('sheetName') === 'FMS'));
-    assert.equal(writes[2].searchParams.get('value'), '');
+    assert.equal(writes[0].searchParams.get('value'), '');
     writes.length = 0;
-    assert.equal((await api.verifyTallyEntry({ rowIndex: 7 })).success, true);
+    assert.equal((await api.verifyTallyEntry({ rowIndex: 2 })).success, true);
     assert.deepEqual(writes.map(url => Number(url.searchParams.get('columnIndex'))), [18, 20]);
+    writes.length = 0;
+    assert.equal((await api.verifyTallyEntry({ rowIndex: 3 })).success, false);
+    assert.equal((await api.verifyTallyEntry({ rowIndex: 4 })).success, false);
+    assert.equal(writes.length, 0);
+
+    // Partial approval closes the same row at the approved amount; no remainder row.
+    rows = [headers, row('Rajendra Kumar', 'Pending', 220), row('Rajendra Kumar', 'Pending', 0, 500)];
+    const approvalWrites = [];
+    globalThis.fetch = async (input, options) => {
+      const url = new URL(input);
+      if (options.method === 'POST') {
+        approvalWrites.push(url);
+        rows[Number(url.searchParams.get('rowIndex')) - 1][Number(url.searchParams.get('columnIndex')) - 1] = url.searchParams.get('value');
+      }
+      return { text: async () => JSON.stringify(options.method === 'GET' ? { success: true, data: rows } : { success: true }) };
+    };
+    await api.getEntries({ force: true, limit: 100000 });
+    for (const invalid of ['', 0, -1, 221, 'bad', 200.123]) {
+      assert.equal((await api.approveEntry({ rowIndex: 2, approvedAmount: invalid })).success, false);
+    }
+    assert.equal(approvalWrites.length, 0);
+    const partial = await api.approveEntry({ rowIndex: 2, approvedAmount: 200, remark: 'Bill checked' });
+    assert.equal(partial.success, true);
+    assert.equal(partial.entry.debitAmount, 200);
+    assert.match(partial.entry.remark1, /Requested: INR 220.00; Approved: INR 200.00; Unapproved amount closed: INR 20.00/);
+    assert.deepEqual(approvalWrites.map(url => Number(url.searchParams.get('columnIndex'))), [5, 16, 13, 15]);
+    const approvedAfterReload = await api.getEntries({ force: true, status: 'Approved', limit: 100000 });
+    assert.equal(approvedAfterReload.entries.length, 1);
+    assert.equal(approvedAfterReload.entries[0].debitAmount, 200);
+    assert.equal((await api.getEntries({ status: 'Pending', limit: 100000 })).entries.length, 1);
+    assert.equal(rows.length, 3);
+    assert.equal((await api.getSummary(params)).summary.totalDebit, 200);
+    approvalWrites.length = 0;
+    assert.equal((await api.approveEntry({ rowIndex: 3, approvedAmount: 400 })).success, true);
+    assert.equal(approvalWrites[0].searchParams.get('columnIndex'), '6');
+    assert.equal(approvalWrites[0].searchParams.get('value'), '400');
+    await api.getEntries({ force: true, limit: 100000 });
+    assert.equal((await api.getEntries({ status: 'Pending', limit: 100000 })).entries.length, 0);
+    assert.equal((await api.getSummary(params)).summary.totalCredit, 400);
 
     // Generation uses the full fresh sheet, not cached/user-filtered records.
     const numbered = (ptNo) => [...row('Another User'), '', '', '', '', '', ptNo];

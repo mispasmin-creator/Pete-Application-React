@@ -834,15 +834,36 @@ export const api = {
     let entries = getLocal(MOCK_STORAGE_KEY_ENTRIES);
     const entry = entries.find(e => e.id === payload.id || e._rowIndex === payload.rowIndex);
     const status = payload.status || "Approved";
-    const remark1 = payload.remark || payload.remark1 || "";
+    let remark1 = payload.remark || payload.remark1 || "";
     const actual1 = formatDateForSubmit(new Date());
 
+    const cells = [];
+    let amountField;
+    let approvedAmount;
+    if (status === 'Approved' && payload.approvedAmount !== undefined) {
+      if (!entry) return { success: false, error: 'Entry not found. Refresh and try again.' };
+      amountField = entry.debitAmount > 0 ? 'debitAmount' : 'creditAmount';
+      const requestedAmount = Number(entry[amountField]);
+      approvedAmount = Number(payload.approvedAmount);
+      if (!Number.isFinite(approvedAmount) || approvedAmount <= 0 || approvedAmount > requestedAmount || Math.abs(approvedAmount * 100 - Math.round(approvedAmount * 100)) > 0.000001) {
+        return { success: false, error: 'Enter an approved amount greater than zero, up to the requested amount, with at most 2 decimal places.' };
+      }
+      approvedAmount = Math.round(approvedAmount * 100) / 100;
+      if (approvedAmount < requestedAmount) {
+        const auditNote = `Requested: INR ${requestedAmount.toFixed(2)}; Approved: INR ${approvedAmount.toFixed(2)}; Unapproved amount closed: INR ${(requestedAmount - approvedAmount).toFixed(2)}.`;
+        remark1 = remark1 ? `${remark1}\n${auditNote}` : auditNote;
+      }
+      cells.push([amountField === 'debitAmount' ? 5 : 6, approvedAmount]);
+    }
+
+    // Persist the approved amount before marking the whole entry approved.
     const result = await updateFmsCells(payload.rowIndex || entry?._rowIndex, [
-      [13, actual1], [15, status], [16, remark1]
+      ...cells, [16, remark1], [13, actual1], [15, status]
     ]);
     if (!result.success) return result;
 
     if (entry) {
+      if (amountField) entry[amountField] = approvedAmount;
       entry.status = status;
       entry.actual1 = actual1;
       entry.remark1 = remark1;
@@ -850,7 +871,7 @@ export const api = {
       setLocal(MOCK_STORAGE_KEY_ENTRIES, entries);
     }
 
-    return { success: true, message: `Entry ${status}` };
+    return { success: true, message: `Entry ${status}`, entry };
   },
 
   rejectEntry: async (payload) => {
@@ -860,10 +881,18 @@ export const api = {
   verifyTallyEntry: async (payload) => {
     let entries = getLocal(MOCK_STORAGE_KEY_ENTRIES);
     const entry = entries.find(e => e.id === payload.id || e._rowIndex === payload.rowIndex);
+    const rowIndex = payload.rowIndex || entry?._rowIndex;
+    // Recheck the sheet so a stale open screen cannot verify a rejected entry.
+    const rows = await fetchSheetDataFresh('FMS');
+    if (!rows) return { success: false, error: 'Could not confirm HOD approval. Refresh and try again.' };
+    const currentEntry = mapRowsToEntries(rows).find(item => item._rowIndex === rowIndex);
+    if (!currentEntry || currentEntry.status !== 'Approved') {
+      return { success: false, error: 'Only HOD-approved entries can be verified in Tally. Refresh the list.' };
+    }
     const remark2 = payload.remark2 || payload.remark || "Verified";
     const actual2 = formatDateForSubmit(new Date());
 
-    const result = await updateFmsCells(payload.rowIndex || entry?._rowIndex, [
+    const result = await updateFmsCells(rowIndex, [
       [18, actual2], [20, remark2]
     ]);
     if (!result.success) return result;

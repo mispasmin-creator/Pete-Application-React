@@ -38,10 +38,10 @@ export default function TallyEntryPage() {
   const fetchEntries = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const res = await api.getEntries({ limit: 100000, force: force === true });
+      const res = await api.getEntries({ status: 'Approved', limit: 100000, force: force === true });
       if (res.success && res.entries) {
         // HOD Approved entries only (Must be Approved by HOD)
-        const approved = res.entries.filter(e => e.status === 'Approved' || Boolean(e.actual1));
+        const approved = res.entries.filter(e => e.status === 'Approved');
         
         // Pending Tally Verification (Actual 2 is empty and Remark 2 is not Verified)
         const pending = approved.filter(e => !e.actual2 && e.remark2 !== 'Verified');

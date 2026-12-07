@@ -16,6 +16,8 @@ export default function HODApprovalPage() {
   const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
   const [selectedEntry, setSelectedEntry] = useState(null);
   const [hodRemark, setHodRemark] = useState('');
+  const [approvedAmount, setApprovedAmount] = useState('');
+  const [approvalError, setApprovalError] = useState('');
   const [search, setSearch] = useState('');
   const [groupHeadFilter, setGroupHeadFilter] = useState('All');
   const [firmNameFilter, setFirmNameFilter] = useState('All');
@@ -62,6 +64,13 @@ export default function HODApprovalPage() {
   };
 
   const handleApprove = async (entry, customRemark = '') => {
+    const amount = Number(approvedAmount);
+    const requested = entry.debitAmount > 0 ? entry.debitAmount : entry.creditAmount;
+    if (!Number.isFinite(amount) || amount <= 0 || amount > requested || Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001) {
+      setApprovalError('Enter an amount greater than zero, up to the requested amount, with at most 2 decimal places.');
+      return;
+    }
+    setApprovalError('');
     setActionLoading(entry.id);
     try {
       const remarkToUse = customRemark || hodRemark || '';
@@ -69,12 +78,14 @@ export default function HODApprovalPage() {
         id: entry.id, 
         rowIndex: entry._rowIndex,
         status: 'Approved',
+        approvedAmount: amount,
         remark: remarkToUse
       });
       if (res.success) {
         showToast('Entry approved successfully!');
-        setHistoryEntries(prev => [{ ...entry, status: 'Approved', remarks: remarkToUse || entry.remarks, actionTime: new Date().toLocaleTimeString() }, ...prev]);
+        setHistoryEntries(prev => [{ ...entry, ...res.entry, status: 'Approved', remarks: res.entry?.remark1 || remarkToUse || entry.remarks, actionTime: new Date().toLocaleTimeString() }, ...prev]);
         setEntries(prev => prev.filter(e => e.id !== entry.id));
+        setSelectedEntry(null);
       } else {
         showToast(res.error || 'Failed to approve entry', 'error');
       }
@@ -379,7 +390,7 @@ export default function HODApprovalPage() {
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="inline-flex items-center space-x-1 px-2.5 py-1 bg-emerald-50 border border-emerald-200 text-emerald-600 rounded-lg text-xs font-bold hover:bg-emerald-100 transition-colors shadow-sm"
-                                  title="Open Google Drive File"
+                                  title="View Attachment"
                                 >
                                   <ExternalLink className="w-3.5 h-3.5" />
                                   <span>View</span>
@@ -409,6 +420,8 @@ export default function HODApprovalPage() {
                             onClick={() => {
                               setSelectedEntry(entry);
                               setHodRemark('');
+                              setApprovedAmount(String(entry.debitAmount > 0 ? entry.debitAmount : entry.creditAmount));
+                              setApprovalError('');
                             }}
                             className="px-3.5 py-1.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm transition-all mx-auto"
                           >
@@ -518,7 +531,7 @@ export default function HODApprovalPage() {
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center space-x-1 px-2.5 py-1 bg-emerald-50 border border-emerald-200 text-emerald-600 rounded-lg text-xs font-bold hover:bg-emerald-100 transition-colors shadow-sm"
-                                title="Open Google Drive File"
+                                title="View Attachment"
                               >
                                 <ExternalLink className="w-3.5 h-3.5" />
                                 <span>View</span>
@@ -610,7 +623,7 @@ export default function HODApprovalPage() {
                         className="inline-flex items-center space-x-2 px-4 py-2 bg-rose-50 border border-rose-200 text-rose-600 rounded-xl text-xs font-bold hover:bg-rose-100 transition-colors shadow-sm"
                       >
                         <FileText className="w-4 h-4" />
-                        <span>Open PDF Document in New Tab</span>
+                        <span>View Attachment</span>
                       </a>
                     );
                   }
@@ -624,7 +637,7 @@ export default function HODApprovalPage() {
                         className="inline-flex items-center space-x-2 px-4 py-2 bg-emerald-50 border border-emerald-200 text-emerald-600 rounded-xl text-xs font-bold hover:bg-emerald-100 transition-colors shadow-sm"
                       >
                         <ExternalLink className="w-4 h-4" />
-                        <span>Open Google Drive File</span>
+                        <span>View Attachment</span>
                       </a>
                     );
                   }
@@ -637,6 +650,27 @@ export default function HODApprovalPage() {
                 })()}
               </div>
             )}
+
+            <div>
+              <label htmlFor="hod-approved-amount" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                Approved Amount (INR) *
+              </label>
+              <input
+                id="hod-approved-amount"
+                type="number"
+                min="0.01"
+                max={selectedEntry.debitAmount > 0 ? selectedEntry.debitAmount : selectedEntry.creditAmount}
+                step="0.01"
+                value={approvedAmount}
+                onChange={event => { setApprovedAmount(event.target.value); setApprovalError(''); }}
+                disabled={actionLoading === selectedEntry.id}
+                aria-invalid={Boolean(approvalError)}
+                aria-describedby={approvalError ? 'hod-amount-error' : 'hod-amount-help'}
+                className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded-xl px-4 py-2.5 text-sm font-bold text-slate-900 outline-none"
+              />
+              <p id="hod-amount-help" className="mt-1.5 text-xs text-slate-500">Only this amount will be approved. Any remaining amount will be closed and will not stay pending.</p>
+              {approvalError && <p id="hod-amount-error" role="alert" className="mt-1.5 text-xs text-rose-600">{approvalError}</p>}
+            </div>
 
             {/* REMARK INPUT */}
             <div>
@@ -669,7 +703,6 @@ export default function HODApprovalPage() {
               <button
                 onClick={() => {
                   handleApprove(selectedEntry, hodRemark);
-                  setSelectedEntry(null);
                 }}
                 disabled={actionLoading === selectedEntry.id}
                 className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-sm transition-all disabled:opacity-50"
