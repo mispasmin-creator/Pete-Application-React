@@ -1,9 +1,9 @@
 const normalize = value => String(value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 
-// Firm assignments control entry options, not access to other users' records.
-export function getEntryAccessParams(user, isAdmin = false) {
-  if (user && isAdmin) return {};
-  return { createdBy: [user?.email, user?.username, user?.name].filter(Boolean) };
+// Login sheet firm assignments apply to every data page, regardless of role.
+export function getEntryAccessParams(user) {
+  if (!user) return { firmName: '' };
+  return { firmName: user.firmName || '' };
 }
 
 export function filterByAccess(entries, params = {}) {
@@ -13,6 +13,8 @@ export function filterByAccess(entries, params = {}) {
     return entries.filter(entry => creators.has(normalize(entry.createdBy || entry.name)));
   }
 
+  if (!Object.hasOwn(params, 'firmName')) return entries;
   const firms = String(params.firmName || '').split(',').map(normalize).filter(Boolean);
-  return firms.length ? entries.filter(entry => firms.includes(normalize(entry.firmName))) : entries;
+  if (firms.includes('all')) return entries;
+  return entries.filter(entry => firms.includes(normalize(entry.firmName)));
 }

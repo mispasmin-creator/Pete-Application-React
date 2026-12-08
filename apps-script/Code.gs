@@ -22,7 +22,9 @@ function doGet(e) {
 
         // Serve the last read from CacheService when available; any write via
         // doPost clears it, so reads never go stale after an insert/update/delete.
-        let json = readSheetCache(sheetName);
+        // Login permissions are maintained directly in the sheet. Read them
+        // fresh so removing Page Access is reflected on the next app refresh.
+        let json = sheetName === 'Login' ? null : readSheetCache(sheetName);
         if (!json) {
             const data = sheet.getDataRange().getValues();
             json = JSON.stringify({
@@ -31,7 +33,7 @@ function doGet(e) {
                 rows: data.length,
                 data: data
             });
-            writeSheetCache(sheetName, json);
+            if (sheetName !== 'Login') writeSheetCache(sheetName, json);
         }
 
         return ContentService.createTextOutput(json)
@@ -136,7 +138,7 @@ function fetchSheetData(sheetName) {
 }
 
 // ---- App-supplied PT No (FMS column U) ----
-var PT_DEFAULT_COL = 21; // 1-based: column U
+var PT_DEFAULT_COL = 22; // 1-based: column V in the HOD Name layout
 
 // Returns { headerRow (1-based), ptCol (1-based) } for the FMS sheet
 function getFmsLayout(sheet) {
@@ -186,7 +188,7 @@ function validatePtNumbers(sheet, layout, rows) {
 // Step 1: run fixOldDatesDryRun() and read the execution log (nothing is written).
 // Step 2: if the report looks right, run fixOldDatesApply().
 var DATE_FIX_FORMAT = "MM-dd-yyyy HH:mm:ss";
-var DATE_FIX_COLS = { Timestamp: 1, Date: 3, "Actual 1": 13, "Actual 2": 18 }; // 1-based: A, C, M, R
+var DATE_FIX_COLS = { Timestamp: 1, Date: 3, "Actual 1": 13, "Actual 2": 19 }; // Updated layout; resolved by header before use.
 
 function fixOldDatesDryRun() { fixOldDates_(false); }
 function fixOldDatesApply() { fixOldDates_(true); }
@@ -235,9 +237,16 @@ function fixOldDates_(apply) {
 
         var entryCells = sheet.getRange(first, 1, rowCount, 11).getDisplayValues();
         var ptNos = sheet.getRange(first, layout.ptCol, rowCount, 1).getDisplayValues();
+        var dateHeaders = sheet.getRange(layout.headerRow, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+        var dateFixCols = {};
+        for (var dateName in DATE_FIX_COLS) {
+            var dateCol = dateHeaders.indexOf(dateName);
+            if (dateCol < 0) throw new Error('Missing date header: ' + dateName);
+            dateFixCols[dateName] = dateCol + 1;
+        }
         var cols = {};
-        for (var name in DATE_FIX_COLS) {
-            cols[name] = sheet.getRange(first, DATE_FIX_COLS[name], rowCount, 1).getValues();
+        for (var name in dateFixCols) {
+            cols[name] = sheet.getRange(first, dateFixCols[name], rowCount, 1).getValues();
         }
 
         var changes = [];  // { row, col, name, from, to }
@@ -246,7 +255,7 @@ function fixOldDates_(apply) {
 
         function label(i) { return "row " + (first + i) + (ptNos[i][0] ? " " + ptNos[i][0] : ""); }
         function record(i, name, from, to) {
-            changes.push({ row: first + i, col: DATE_FIX_COLS[name], name: name, from: from, to: to });
+            changes.push({ row: first + i, col: dateFixCols[name], name: name, from: from, to: to });
             console.log(label(i) + " | " + name + ": " + (from instanceof Date ? fmtFix_(from) : "'" + from + "'") + " -> " + fmtFix_(to));
         }
 
@@ -317,15 +326,6 @@ function fixOldDates_(apply) {
 function getProtectedFormulaColumns(sheet, sheetName, colCount) {
     var protectedCols = {};
 
-    // Known 0-based Planned/Delay columns in FMS:
-    // 11 (Col L): Planned 1, 13 (Col N): Delay 1, 16 (Col Q): Planned 2, 18 (Col S): Delay 2
-    if (sheetName === "FMS") {
-        protectedCols[11] = true;
-        protectedCols[13] = true;
-        protectedCols[16] = true;
-        protectedCols[18] = true;
-    }
-
     var lastRow = sheet.getLastRow();
     var lastCol = Math.max(colCount || 0, sheet.getLastColumn());
     if (lastRow > 0 && lastCol > 0) {
@@ -347,6 +347,11 @@ function getProtectedFormulaColumns(sheet, sheetName, colCount) {
         }
     }
 
+    // Only use the current layout fallback when no Planned/Delay header is
+    // recognizable. Do not retain old fixed indexes after a column insertion.
+    if (sheetName === 'FMS' && Object.keys(protectedCols).length === 0) {
+        [11, 13, 17, 19].forEach(function (index) { protectedCols[index] = true; });
+    }
     return protectedCols;
 }
 

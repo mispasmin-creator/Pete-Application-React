@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
+import { getEntryAccessParams } from '../utils/entryAccess';
 import { toViewUrl } from '../utils/driveUrl';
 import { formatMDY, formatPlannedDate } from '../utils/dateFormat';
 import Pagination, { usePagination } from '../components/Pagination';
@@ -38,7 +39,7 @@ export default function TallyEntryPage() {
   const fetchEntries = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const res = await api.getEntries({ status: 'Approved', limit: 100000, force: force === true });
+      const res = await api.getEntries({ status: 'Approved', limit: 100000, force: force === true, ...getEntryAccessParams(user, isAdmin) });
       if (res.success && res.entries) {
         // HOD Approved entries only (Must be Approved by HOD)
         const approved = res.entries.filter(e => e.status === 'Approved');
@@ -56,7 +57,7 @@ export default function TallyEntryPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user, isAdmin]);
 
   useEffect(() => {
     fetchEntries();

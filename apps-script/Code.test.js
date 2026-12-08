@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('./Code.gs', import.meta.url), 'utf8');
 const protectedColumns = [12, 14, 17, 19]; // 1-based L, N, Q, S
 
-function backend() {
+function backend(newLayout = false) {
   const values = Array.from({ length: 12 }, () => Array(21).fill(''));
   values[5] = ['Timestamp', 'Name', 'Date', 'Department', 'Debit', 'Credit', 'Group Head', 'Firm', 'Reason', 'Person', 'Photo', 'Planned1', 'Actual 1', 'Delay1', 'Status', 'Remark 1', 'Planned2', 'Actual 2', 'Delay2', 'Remark 2', 'PT No'];
   values[6][0] = 'existing entry';
@@ -14,10 +14,16 @@ function backend() {
   // Calculated output extends beyond the last input row.
   const formulas = new Map(protectedColumns.map(col => [`7:${col}`, '=ARRAYFORMULA(A7:A)']));
   formulas.set('7:11', '=HYPERLINK("https://example.com", "Receipt")');
+  if (newLayout) {
+    values.forEach(row => row.splice(14, 0, ''));
+    values[5][14] = 'HOD Name';
+    for (const col of protectedColumns) formulas.delete(`7:${col}`);
+    [12, 14, 18, 20].forEach(col => formulas.set(`7:${col}`, '=ARRAYFORMULA(A7:A)'));
+  }
   const writes = [];
   const sheet = {
     getLastRow: () => values.length,
-    getLastColumn: () => 21,
+    getLastColumn: () => newLayout ? 22 : 21,
     getRange(row, col, height = 1, width = 1) {
       return {
         getValues: () => Array.from({ length: height }, (_, r) => Array.from({ length: width }, (_, c) => values[row + r - 1]?.[col + c - 1] ?? '')),
@@ -102,4 +108,40 @@ test('missing PT cell can be filled by app and existing PT is preserved', () => 
   assert.equal(call('updateCell', { rowIndex: 8, columnIndex: 21, value: 'PT-0254' }).ptNo, 'PT-0253');
   assert.equal(writes.length, 1);
   assert.equal(writes[0].value, 'PT-0253');
+});
+
+
+test('Login reads bypass stale sheet cache when page access is removed manually', () => {
+  let pageAccess = 'Dashboard, HOD Approval';
+  let reads = 0;
+  const context = vm.createContext({
+    console: { error() {} },
+    SpreadsheetApp: { openById: () => ({ getSheetByName: () => ({
+      getDataRange: () => ({ getValues: () => { reads++; return [['Page Access'], [pageAccess]]; } })
+    }) }) },
+    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: text => ({ setMimeType: () => JSON.parse(text) }) }
+  });
+  vm.runInContext(source, context);
+  context.readSheetCache = () => { throw new Error('Login must not use stale permissions'); };
+  context.writeSheetCache = () => { throw new Error('Login must not cache permissions'); };
+  assert.equal(context.doGet({ parameter: { sheet: 'Login' } }).data[1][0], 'Dashboard, HOD Approval');
+  pageAccess = '';
+  assert.equal(context.doGet({ parameter: { sheet: 'Login' } }).data[1][0], '');
+  assert.equal(reads, 2);
+});
+
+
+test('inserted HOD column keeps new Planned/Delay columns protected and workflow cells writable', () => {
+  const { call, writes } = backend(true);
+  for (const columnIndex of [12, 14, 18, 20]) {
+    assert.equal(call('updateCell', { rowIndex: 8, columnIndex, value: 'overwrite' }).success, false);
+  }
+  assert.equal(writes.length, 0);
+  for (const columnIndex of [13, 15, 16, 17, 19, 21]) {
+    assert.equal(call('updateCell', { rowIndex: 8, columnIndex, value: 'workflow input' }).success, true);
+  }
+  assert.deepEqual(writes.map(write => write.col), [13, 15, 16, 17, 19, 21]);
+  writes.length = 0;
+  assert.equal(call('update', { rowIndex: 8, rowData: JSON.stringify(Array(22).fill('input')) }).success, true);
+  assert.ok(writes.every(write => ![12, 14, 18, 20].includes(write.col)));
 });

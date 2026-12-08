@@ -23,10 +23,10 @@ test('sheet records include own pending entries while balances exclude unapprove
     setItem: (key, value) => storage.set(key, value),
     removeItem: key => storage.delete(key)
   };
-  const headers = ['Timestamp', 'Name', 'Date', 'Department', 'Debit Amount', 'Credit Amount', 'Group Head', 'Firm Name', 'Reason', 'Name Of The Person Amount Given', 'Photo', 'Planned 1', 'Actual 1', 'Delay 1', 'Status'];
+  const headers = ['Timestamp', 'Name', 'Date', 'Department', 'Debit Amount (Outgoing)', 'Credit Amount (Incoming)', 'Group Head', 'Firm Name', 'Reason', 'Name Of The Person Amount Given', 'Photo', 'Planned 1', 'Actual 1', 'Delay 1', 'HOD Name', 'Status', 'Remark 1', 'Planned 2', 'Actual 2', 'Delay 2', 'Remark 2', 'PT No'];
   const row = (name, status = '', debit = 100, credit = 0) => [
     '2026-11-01T12:00:00.000Z', name, '2026-11-01', 'Factory', debit, credit,
-    'Fooding', 'Pmmpl', 'Expenses', 'Recipient', '', '', '', '', status
+    'Fooding', 'Pmmpl', 'Expenses', 'Recipient', '', '', '', '', '', status, '', '', '', '', '', ''
   ];
   let rows = [headers, ...Array.from({ length: 32 }, () => row('Rajendra Kumar')), row('Arjun Sahoo', 'Approved')];
   globalThis.fetch = async () => ({ text: async () => JSON.stringify({ success: true, data: rows }) });
@@ -34,8 +34,45 @@ test('sheet records include own pending entries while balances exclude unapprove
   try {
     const output = Array.isArray(bundle) ? bundle[0].output : bundle.output;
     const { api } = await import(`data:text/javascript;base64,${Buffer.from(output[0].code).toString('base64')}`);
-    const params = { ...getEntryAccessParams({ name: 'Rajendra Kumar', username: 'PMMPL-520' }), limit: 100000 };
-    const pending = await api.getEntries(params);
+    const loginHeaders = ['Name', 'User name', 'Password', 'Firm name', 'Assign Role', 'Page Acess'];
+    let loginRows = [loginHeaders, ['Anjali prasad', 'PMMPL-46', 'example-password', 'RKL, Purab, Refratech', 'HOD', 'Dashboard, HOD Approval']];
+    globalThis.fetch = async () => ({ text: async () => JSON.stringify({ success: true, data: loginRows }) });
+    assert.equal((await api.getUsers({ force: true })).users[0].role, 'HOD');
+    loginRows = [loginHeaders, ['Anjali prasad', 'PMMPL-46', 'example-password', 'Purab', 'User', 'Pete Record']];
+    const refreshedUser = (await api.getUsers({ force: true })).users[0];
+    assert.equal(refreshedUser.role, 'User');
+    assert.equal(refreshedUser.pageAccess, 'Pete Record');
+    assert.equal(refreshedUser.firmName, 'Purab');
+    loginRows[1][5] = '';
+    assert.equal((await api.getUsers({ force: true })).users[0].pageAccess, '');
+    const loginWrites = [];
+    globalThis.fetch = async (input, options) => {
+      if (options.method === 'POST') {
+        loginWrites.push(new URL(input));
+        return { text: async () => JSON.stringify({ success: true }) };
+      }
+      return { text: async () => JSON.stringify({ success: true, data: loginRows }) };
+    };
+    assert.equal((await api.updateUser({ username: 'PMMPL-46', pageAccess: 'HOD Approval' })).success, true);
+    assert.deepEqual(loginWrites.map(url => [Number(url.searchParams.get('columnIndex')), url.searchParams.get('value')]).slice(-2), [[5, 'User'], [6, 'HOD Approval']]);
+    assert.equal((await api.getUsers()).users[0].role, 'User');
+
+    globalThis.fetch = async () => ({ text: async () => JSON.stringify({ success: false, error: 'Read denied' }) });
+    assert.equal((await api.getUsers({ force: true })).success, false);
+    globalThis.fetch = async () => ({ text: async () => JSON.stringify({ success: true, data: rows }) });
+    const params = { createdBy: ['Rajendra Kumar', 'PMMPL-520'], limit: 100000 };
+    const firmParams = getEntryAccessParams({ name: 'Anjali prasad', role: 'HOD', firmName: ' RKL, Purab, Refratech ' });
+    const originalRows = rows;
+    rows = [headers, row('Employee A', 'Approved', 100), row('Employee B', 'Approved', 200), row('Employee C', 'Pending', 300)];
+    rows[1][7] = 'RKL';
+    rows[2][7] = 'Purab';
+    rows[3][7] = 'Pmmpl';
+    const firmEntries = await api.getEntries({ ...firmParams, force: true });
+    assert.deepEqual(firmEntries.entries.map(e => e.name), ['Employee A', 'Employee B']);
+    assert.equal((await api.getSummary(firmParams)).summary.netBalance, -300);
+    assert.equal((await api.getEntries({ ...getEntryAccessParams({ firmName: 'All' }), limit: 100000 })).entries.length, 3);
+    rows = originalRows;
+    const pending = await api.getEntries({ ...params, force: true });
     assert.equal(pending.entries.length, 32);
     assert.ok(pending.entries.every(entry => entry.name === 'Rajendra Kumar' && entry.status === 'Pending'));
     assert.equal((await api.getEntries({ ...params, status: 'Approved' })).entries.length, 0);
@@ -43,7 +80,7 @@ test('sheet records include own pending entries while balances exclude unapprove
 
     rows = [headers, row('Rajendra Kumar', 'Approved', 0, 500), row('Rajendra Kumar', 'Pending', 200), row('Rajendra Kumar', 'Rejected', 300), row('Arjun Sahoo', 'Approved', 900)];
     rows[3][12] = '12/03/2026 16:31:00'; // Rejected entries also have an HOD action date.
-    rows[3][17] = '12/04/2026 16:31:00'; // Even old tally history must exclude them.
+    rows[3][18] = '12/04/2026 16:31:00'; // Even old tally history must exclude them.
     const mixed = await api.getEntries({ ...params, force: true });
     assert.equal(mixed.entries.length, 3);
     assert.equal(mixed.entries.filter(isApprovedEntry).length, 1);
@@ -62,13 +99,13 @@ test('sheet records include own pending entries while balances exclude unapprove
       writes.push(url);
       return { text: async () => JSON.stringify({ success: true }) };
     };
-    assert.equal((await api.approveEntry({ rowIndex: 7, remark: '' })).success, true);
-    assert.deepEqual(writes.map(url => Number(url.searchParams.get('columnIndex'))), [16, 13, 15]);
+    assert.equal((await api.approveEntry({ hodName: 'Anjali prasad', rowIndex: 2, remark: '' })).success, true);
+    assert.deepEqual(writes.map(url => Number(url.searchParams.get('columnIndex'))), [15, 17, 13, 16]);
     assert.ok(writes.every(url => url.searchParams.get('action') === 'updateCell' && url.searchParams.get('sheetName') === 'FMS'));
-    assert.equal(writes[0].searchParams.get('value'), '');
+    assert.equal(writes[0].searchParams.get('value'), 'Anjali prasad');
     writes.length = 0;
     assert.equal((await api.verifyTallyEntry({ rowIndex: 2 })).success, true);
-    assert.deepEqual(writes.map(url => Number(url.searchParams.get('columnIndex'))), [18, 20]);
+    assert.deepEqual(writes.map(url => Number(url.searchParams.get('columnIndex'))), [19, 21]);
     writes.length = 0;
     assert.equal((await api.verifyTallyEntry({ rowIndex: 3 })).success, false);
     assert.equal((await api.verifyTallyEntry({ rowIndex: 4 })).success, false);
@@ -76,6 +113,10 @@ test('sheet records include own pending entries while balances exclude unapprove
 
     // Partial approval closes the same row at the approved amount; no remainder row.
     rows = [headers, row('Rajendra Kumar', 'Pending', 220), row('Rajendra Kumar', 'Pending', 0, 500)];
+    for (const item of rows.slice(1)) {
+      for (const index of [11, 13, 17, 19]) item[index] = `protected-${index}`;
+    }
+    const protectedBefore = rows.slice(1).map(item => [11, 13, 17, 19].map(index => item[index]));
     const approvalWrites = [];
     globalThis.fetch = async (input, options) => {
       const url = new URL(input);
@@ -87,33 +128,63 @@ test('sheet records include own pending entries while balances exclude unapprove
     };
     await api.getEntries({ force: true, limit: 100000 });
     for (const invalid of ['', 0, -1, 221, 'bad', 200.123]) {
-      assert.equal((await api.approveEntry({ rowIndex: 2, approvedAmount: invalid })).success, false);
+      assert.equal((await api.approveEntry({ hodName: 'Anjali prasad', rowIndex: 2, approvedAmount: invalid })).success, false);
     }
     assert.equal(approvalWrites.length, 0);
-    const partial = await api.approveEntry({ rowIndex: 2, approvedAmount: 200, remark: 'Bill checked' });
+    for (const hodName of [undefined, '', '   ']) {
+      const result = await api.approveEntry({ rowIndex: 2, approvedAmount: 200, hodName });
+      assert.equal(result.success, false);
+      assert.match(result.error, /Select HOD Name/);
+    }
+    assert.equal(approvalWrites.length, 0);
+    const partial = await api.approveEntry({ hodName: 'Anjali prasad', rowIndex: 2, approvedAmount: 200, remark: 'Bill checked' });
     assert.equal(partial.success, true);
     assert.equal(partial.entry.debitAmount, 200);
+    assert.equal(partial.entry.hodName, 'Anjali prasad');
+    assert.match(partial.entry.remark1, /^Bill checked/);
     assert.match(partial.entry.remark1, /Requested: INR 220.00; Approved: INR 200.00; Unapproved amount closed: INR 20.00/);
-    assert.deepEqual(approvalWrites.map(url => Number(url.searchParams.get('columnIndex'))), [5, 16, 13, 15]);
+    assert.deepEqual(approvalWrites.map(url => Number(url.searchParams.get('columnIndex'))), [5, 15, 17, 13, 16]);
     const approvedAfterReload = await api.getEntries({ force: true, status: 'Approved', limit: 100000 });
     assert.equal(approvedAfterReload.entries.length, 1);
     assert.equal(approvedAfterReload.entries[0].debitAmount, 200);
+    assert.equal(approvedAfterReload.entries[0].hodName, 'Anjali prasad');
     assert.equal((await api.getEntries({ status: 'Pending', limit: 100000 })).entries.length, 1);
     assert.equal(rows.length, 3);
     assert.equal((await api.getSummary(params)).summary.totalDebit, 200);
     approvalWrites.length = 0;
-    assert.equal((await api.approveEntry({ rowIndex: 3, approvedAmount: 400 })).success, true);
+    assert.equal((await api.approveEntry({ hodName: 'Anjali prasad', rowIndex: 3, approvedAmount: 400 })).success, true);
     assert.equal(approvalWrites[0].searchParams.get('columnIndex'), '6');
     assert.equal(approvalWrites[0].searchParams.get('value'), '400');
     await api.getEntries({ force: true, limit: 100000 });
     assert.equal((await api.getEntries({ status: 'Pending', limit: 100000 })).entries.length, 0);
     assert.equal((await api.getSummary(params)).summary.totalCredit, 400);
+    assert.deepEqual(rows.slice(1).map(item => [11, 13, 17, 19].map(index => item[index])), protectedBefore);
+    approvalWrites.length = 0;
+    assert.equal((await api.verifyTallyEntry({ rowIndex: 2 })).success, true);
+    assert.deepEqual(approvalWrites.map(url => Number(url.searchParams.get('columnIndex'))), [19, 21]);
+    assert.equal(rows[1][14], 'Anjali prasad');
+    assert.deepEqual(rows.slice(1).map(item => [11, 13, 17, 19].map(index => item[index])), protectedBefore);
+    approvalWrites.length = 0;
+    assert.equal((await api.rejectEntry({ rowIndex: 3 })).success, false);
+    assert.equal(approvalWrites.length, 0);
+    assert.equal((await api.rejectEntry({ rowIndex: 3, hodName: 'Second HOD', remark: 'Rejected after review' })).success, true);
+    assert.equal(rows[2][14], 'Second HOD');
+    assert.equal(rows[2][15], 'Rejected');
+    assert.deepEqual(approvalWrites.map(url => Number(url.searchParams.get('columnIndex'))), [15, 17, 13, 16]);
+    assert.deepEqual(rows.slice(1).map(item => [11, 13, 17, 19].map(index => item[index])), protectedBefore);
+    approvalWrites.length = 0;
+    rows[0] = [...headers];
+    rows[0][14] = 'Missing HOD header';
+    assert.equal((await api.approveEntry({ rowIndex: 2, hodName: 'Anjali prasad' })).success, false);
+    assert.equal(approvalWrites.length, 0);
+    rows[0] = headers;
+
 
     // Generation uses the full fresh sheet, not cached/user-filtered records.
-    const numbered = (ptNo) => [...row('Another User'), '', '', '', '', '', ptNo];
+    const numbered = (ptNo) => { const item = row('Another User'); item[21] = ptNo; return item; };
     let currentRows = [headers, numbered('PT-0252'), numbered('PT-0001'), row('No PT Yet')];
     currentRows[1][11] = '12/05/2026 15:44:00';
-    currentRows[1][16] = '2026-12-07T07:09:00.000Z';
+    currentRows[1][17] = '2026-12-07T07:09:00.000Z';
     const submittedRows = [];
     globalThis.fetch = async (input, options) => {
       if (options.method === 'GET') {
@@ -125,15 +196,15 @@ test('sheet records include own pending entries while balances exclude unapprove
         currentRows.push(numbered('PT-0253'));
         return { text: async () => JSON.stringify({ success: false, error: 'PT_NUMBER_CONFLICT: PT-0253' }) };
       }
-      return { text: async () => JSON.stringify({ success: true, ptNo: submitted[20] }) };
+      return { text: async () => JSON.stringify({ success: true, ptNo: submitted[21] }) };
     };
     assert.equal((await api.getNextPtNumber()).ptNo, 'PT-0253');
     assert.equal(submittedRows.length, 0);
     const created = await api.createEntry({ name: 'Rajendra Kumar', firmName: 'Pmmpl', date: '2026-12-07', debitAmount: 100 });
     assert.equal(created.success, true);
     assert.equal(created.ptNo, 'PT-0254');
-    assert.deepEqual(submittedRows.map(row => row[20]), ['PT-0253', 'PT-0254']);
-    assert.ok(submittedRows.every(row => row.slice(11, 20).every(cell => cell === null)));
+    assert.deepEqual(submittedRows.map(row => row[21]), ['PT-0253', 'PT-0254']);
+    assert.ok(submittedRows.every(row => row.slice(11, 21).every(cell => cell === null)));
     assert.equal(created.entry.firmName, 'Pmmpl');
 
     const repairWrites = [];
@@ -143,7 +214,7 @@ test('sheet records include own pending entries while balances exclude unapprove
       if (options.method === 'GET') return { text: async () => JSON.stringify({ success: true, data: currentRows }) };
       repairWrites.push(url);
       const index = Number(url.searchParams.get('rowIndex')) - 1;
-      currentRows[index][20] = url.searchParams.get('value');
+      currentRows[index][21] = url.searchParams.get('value');
       return { text: async () => JSON.stringify({ success: true }) };
     };
     assert.equal((await api.assignMissingPtNumbers()).assigned, 1);
@@ -166,7 +237,7 @@ test('sheet records include own pending entries while balances exclude unapprove
     assert.equal((await api.createEntry({ date: '2026-12-07', debitAmount: 100 })).success, false);
 
     globalThis.fetch = async () => ({ text: async () => JSON.stringify({ success: false, error: 'Write denied' }) });
-    assert.equal((await api.approveEntry({ rowIndex: 7 })).success, false);
+    assert.equal((await api.approveEntry({ hodName: 'Anjali prasad', rowIndex: 7 })).success, false);
     assert.equal((await api.verifyTallyEntry({ rowIndex: 7 })).success, false);
   } finally {
     globalThis.fetch = originalFetch;

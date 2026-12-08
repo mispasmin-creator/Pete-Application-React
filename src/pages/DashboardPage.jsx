@@ -67,10 +67,10 @@ export default function DashboardPage() {
       };
 
       // Entries first: getEntries refreshes the local cache that getSummary reads
-      // Recent list: admin sees everyone's entries, other users only their own (not their firm's)
+      // Recent entries and summary use the same Login sheet firm access.
       const entriesRes = await api.getEntries({
         timeframe,
-        createdBy: isAdmin ? '' : [user?.email, user?.username, user?.name].filter(Boolean),
+        ...getEntryAccessParams(user, isAdmin),
         page: 1,
         limit: 10
       });

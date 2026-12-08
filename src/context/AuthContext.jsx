@@ -1,40 +1,11 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { api } from '../services/api';
+import { hasPagePermission } from '../utils/pageAccess';
+export { hasPagePermission } from '../utils/pageAccess';
 
 const AuthContext = createContext();
 
 const SESSION_KEY = 'pete_cash_user_session';
-
-export function hasPagePermission(userRole, pagePath) {
-  if (!userRole) return false;
-  const roleStr = String(userRole).trim();
-  const lower = roleStr.toLowerCase();
-
-  // Admin has full access to everything
-  if (lower === 'admin' || lower.includes('admin')) return true;
-
-  // Check specific page paths
-  if (pagePath === '/') {
-    return lower.includes('dashboard') || lower === 'user' || lower === 'hod' || lower === 'all';
-  }
-  if (pagePath === '/create-entry') {
-    return lower.includes('create') || lower.includes('entry') || lower === 'user' || lower === 'hod';
-  }
-  if (pagePath === '/pete-record') {
-    return lower.includes('record') || lower.includes('pete') || lower === 'user' || lower === 'hod';
-  }
-  if (pagePath === '/hod-approval') {
-    return lower.includes('hod') || lower.includes('approval');
-  }
-  if (pagePath === '/tally-entry') {
-    return lower.includes('tally');
-  }
-  if (pagePath === '/user-management') {
-    return lower.includes('user management') || lower.includes('users') || lower.includes('manage');
-  }
-
-  return false;
-}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -42,18 +13,64 @@ export function AuthProvider({ children }) {
   const [authError, setAuthError] = useState(null);
 
   useEffect(() => {
-    // Restore session on load
-    const saved = localStorage.getItem(SESSION_KEY);
-    if (saved) {
+    let active = true;
+    async function restoreSession() {
       try {
-        const parsed = JSON.parse(saved);
-        setUser(parsed);
-      } catch (err) {
-        localStorage.removeItem(SESSION_KEY);
+        const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+        if (!saved) return;
+        const res = await api.getUsers({ force: true });
+        const identity = String(saved.username || saved.email || '').trim().toLowerCase();
+        const current = res.users?.find(u => String(u.username || u.email || '').trim().toLowerCase() === identity);
+        if (!active) return;
+        if (res.success && current?.status === 'Active') {
+          setUser(current);
+          localStorage.setItem(SESSION_KEY, JSON.stringify(current));
+        } else {
+          localStorage.removeItem(SESSION_KEY);
+        }
+      } catch {
+        if (active) localStorage.removeItem(SESSION_KEY);
+      } finally {
+        if (active) setLoading(false);
       }
     }
-    setLoading(false);
+    restoreSession();
+    return () => { active = false; };
   }, []);
+
+  // Refresh sheet-managed grants while the app remains open.
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    let refreshing = false;
+    const refreshAccess = async () => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        const res = await api.getUsers({ force: true });
+        if (!active || !res.success) return;
+        const identity = String(user.username || user.email || '').trim().toLowerCase();
+        const current = res.users?.find(account => String(account.username || account.email || '').trim().toLowerCase() === identity);
+        if (!current || current.status !== 'Active') {
+          setUser(null);
+          localStorage.removeItem(SESSION_KEY);
+        } else if (JSON.stringify(current) !== JSON.stringify(user)) {
+          setUser(current);
+          localStorage.setItem(SESSION_KEY, JSON.stringify(current));
+        }
+      } finally {
+        refreshing = false;
+      }
+    };
+    const timer = window.setInterval(() => { refreshAccess().catch(() => {}); }, 60000);
+    const handleFocus = () => { refreshAccess().catch(() => {}); };
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [user]);
 
   const login = async (usernameOrEmail, password) => {
     setLoading(true);
@@ -104,13 +121,13 @@ export function AuthProvider({ children }) {
   };
 
   const role = user ? user.role : null;
-  const isAdmin = user ? (user.role === 'Admin' || (typeof user.role === 'string' && user.role.toLowerCase().includes('admin'))) : false;
+  const isAdmin = user ? (user.role === 'Admin' || (typeof user.role === 'string' && user.role.trim().toLowerCase() === 'admin')) : false;
 
   const value = {
     user,
     role,
     isAdmin,
-    hasPermission: (pagePath) => hasPagePermission(user?.role, pagePath),
+    hasPermission: (pagePath) => hasPagePermission(user?.pageAccess, pagePath),
     loading,
     authError,
     setAuthError,

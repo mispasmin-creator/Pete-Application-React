@@ -1,54 +1,35 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { filterByAccess, getEntryAccessParams } from './entryAccess.js';
-
-const rajendra = { name: 'Rajendra Kumar', username: 'PMMPL-520', email: 'PMMPL-520', firmName: 'Pmmpl' };
 const entries = [
-  { id: 'arjun', createdBy: 'ARJUN SAHOO', firmName: 'Pmmpl', personName: 'Rajendra Kumar' },
-  { id: 'rajendra-name', createdBy: ' RAJENDRA  KUMAR ', firmName: 'Pmmpl' },
-  { id: 'rajendra-login', createdBy: 'pmmpl-520', firmName: 'Other' },
-  { id: 'other', createdBy: 'Another User', firmName: 'Other' },
-  { id: 'unknown', createdBy: '', firmName: 'Pmmpl' }
+  { id: 'rkl', createdBy: 'Employee A', firmName: 'RKL' },
+  { id: 'purab', createdBy: 'Employee B', firmName: ' Purab ' },
+  { id: 'refratech', createdBy: 'Employee C', firmName: 'Refratech' },
+  { id: 'pmmpl', createdBy: 'Anjali prasad', firmName: 'Pmmpl' },
+  { id: 'partial', firmName: 'Purab Other' },
+  { id: 'blank', firmName: '' },
 ];
-const ownIds = ['rajendra-name', 'rajendra-login'];
-
-test('same firm and recipient name do not expose another user records', () => {
-  const params = { ...getEntryAccessParams(rajendra), firmName: rajendra.firmName };
-  assert.deepEqual(filterByAccess(entries, params).map(entry => entry.id), ownIds);
+test('HOD sees all creators in assigned firms and excludes unassigned own entries', () => {
+  const user = { name: 'Anjali prasad', role: 'HOD', firmName: 'RKL, Purab, Refratech' };
+  assert.deepEqual(filterByAccess(entries, getEntryAccessParams(user)).map(e => e.id), ['rkl', 'purab', 'refratech']);
 });
-
-for (const firmName of ['All', ' all ', '', undefined]) {
-  test(`firm assignment ${JSON.stringify(firmName)} does not grant full access`, () => {
-    const params = getEntryAccessParams({ ...rajendra, firmName });
-    assert.deepEqual(filterByAccess(entries, params).map(entry => entry.id), ownIds);
-  });
-}
-
-test('admin retains all records', () => {
-  assert.deepEqual(filterByAccess(entries, getEntryAccessParams(rajendra, true)), entries);
+test('custom page roles and regular users use sheet firm assignments', () => {
+  for (const role of ['User', 'Dashboard, Pete Record, Tally Entry']) {
+    assert.deepEqual(filterByAccess(entries, getEntryAccessParams({ role, firmName: ' purab, REFRATECH ' })).map(e => e.id), ['purab', 'refratech']);
+  }
 });
-
-test('missing user or empty identity returns no records', () => {
-  for (const user of [null, {}, { name: '  ', firmName: 'All' }]) {
+test('All grants all firms for any assigned role', () => {
+  for (const role of ['Admin', 'HOD', 'User']) {
+    assert.deepEqual(filterByAccess(entries, getEntryAccessParams({ role, firmName: ' all ' })), entries);
+  }
+});
+test('missing user or firm assignments grant no data', () => {
+  for (const user of [null, {}, { role: 'Admin' }, { firmName: ' , ' }]) {
     assert.deepEqual(filterByAccess(entries, getEntryAccessParams(user)), []);
   }
-  assert.deepEqual(filterByAccess(entries, getEntryAccessParams(null, true)), []);
-  assert.deepEqual(filterByAccess(entries, { createdBy: [], firmName: 'Pmmpl' }), []);
 });
-
-test('legacy entries can match the user name when creator is absent', () => {
-  assert.deepEqual(filterByAccess([
-    { name: 'Rajendra Kumar' }, { name: 'Arjun Sahoo' }
-  ], getEntryAccessParams(rajendra)), [{ name: 'Rajendra Kumar' }]);
-});
-
-test('explicit creator takes priority over a different display name', () => {
-  assert.deepEqual(filterByAccess([
-    { createdBy: 'ARJUN SAHOO', name: 'Rajendra Kumar' }
-  ], getEntryAccessParams(rajendra)), []);
-});
-
-test('single login identity matches exactly, not by substring', () => {
-  assert.deepEqual(filterByAccess(entries, { createdBy: 'PMMPL-520' }).map(entry => entry.id), ['rajendra-login']);
-  assert.deepEqual(filterByAccess(entries, { createdBy: 'Rajendra' }), []);
+test('explicit creator queries still require an exact identity', () => {
+  assert.deepEqual(filterByAccess(entries, { createdBy: [] }), []);
+  assert.deepEqual(filterByAccess(entries, { createdBy: 'Employee' }), []);
+  assert.deepEqual(filterByAccess(entries, { createdBy: ' employee a ' }).map(e => e.id), ['rkl']);
 });

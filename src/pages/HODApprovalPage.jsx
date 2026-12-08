@@ -2,13 +2,18 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { ShieldCheck, CheckCircle, AlertCircle, RefreshCw, Check, X, Clock, History, Eye, FileText, ExternalLink, Search, Filter } from 'lucide-react';
 import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { filterByAccess, getEntryAccessParams } from '../utils/entryAccess';
+import { isHodRole } from '../utils/pageAccess';
 import { toViewUrl } from '../utils/driveUrl';
 import { formatMDY, formatPlannedDate } from '../utils/dateFormat';
 import Pagination, { usePagination } from '../components/Pagination';
 
 export default function HODApprovalPage() {
+  const { user, isAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState('pending'); // 'pending' | 'history'
   const [entries, setEntries] = useState([]);
+  const [hodUsers, setHodUsers] = useState([]);
   const [historyEntries, setHistoryEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [assigningPt, setAssigningPt] = useState(false);
@@ -16,6 +21,8 @@ export default function HODApprovalPage() {
   const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
   const [selectedEntry, setSelectedEntry] = useState(null);
   const [hodRemark, setHodRemark] = useState('');
+  const [selectedHod, setSelectedHod] = useState('');
+  const [hodError, setHodError] = useState('');
   const [approvedAmount, setApprovedAmount] = useState('');
   const [approvalError, setApprovalError] = useState('');
   const [search, setSearch] = useState('');
@@ -26,7 +33,13 @@ export default function HODApprovalPage() {
   const fetchEntries = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const res = await api.getEntries({ limit: 100000, force: force === true });
+      const [res, usersRes] = await Promise.all([
+        api.getEntries({ limit: 100000, force: force === true, ...getEntryAccessParams(user, isAdmin) }),
+        api.getUsers({ force: force === true }),
+      ]);
+      setHodUsers(usersRes.success ? usersRes.users.filter(account =>
+        account.status === 'Active' && isHodRole(account.role)
+      ).map(({ name, username, firmName }) => ({ name, username, firmName })) : []);
       if (res.success && res.entries) {
         const pending = res.entries.filter(e => e.status !== 'Approved' && e.status !== 'Rejected' && !e.actual1);
         const history = res.entries.filter(e => e.status === 'Approved' || e.status === 'Rejected' || Boolean(e.actual1));
@@ -39,7 +52,7 @@ export default function HODApprovalPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user, isAdmin]);
 
   useEffect(() => {
     fetchEntries();
@@ -64,6 +77,12 @@ export default function HODApprovalPage() {
   };
 
   const handleApprove = async (entry, customRemark = '') => {
+    const hod = hodUsers.find(account => account.username === selectedHod && filterByAccess([entry], getEntryAccessParams(account)).length > 0);
+    if (!hod || !(hod.name || hod.username)) {
+      setHodError('Select HOD Name before approving or rejecting this entry.');
+      return;
+    }
+    setHodError('');
     const amount = Number(approvedAmount);
     const requested = entry.debitAmount > 0 ? entry.debitAmount : entry.creditAmount;
     if (!Number.isFinite(amount) || amount <= 0 || amount > requested || Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001) {
@@ -74,11 +93,12 @@ export default function HODApprovalPage() {
     setActionLoading(entry.id);
     try {
       const remarkToUse = customRemark || hodRemark || '';
-      const res = await api.approveEntry({ 
-        id: entry.id, 
+      const res = await api.approveEntry({
+        id: entry.id,
         rowIndex: entry._rowIndex,
         status: 'Approved',
         approvedAmount: amount,
+        hodName: hod.name || hod.username,
         remark: remarkToUse
       });
       if (res.success) {
@@ -97,18 +117,26 @@ export default function HODApprovalPage() {
   };
 
   const handleReject = async (entry, customRemark = '') => {
+    const hod = hodUsers.find(account => account.username === selectedHod && filterByAccess([entry], getEntryAccessParams(account)).length > 0);
+    if (!hod || !(hod.name || hod.username)) {
+      setHodError('Select HOD Name before approving or rejecting this entry.');
+      return;
+    }
+    setHodError('');
     setActionLoading(entry.id);
     try {
       const remarkToUse = customRemark || hodRemark || '';
-      const res = await api.rejectEntry({ 
-        id: entry.id, 
+      const res = await api.rejectEntry({
+        id: entry.id,
         rowIndex: entry._rowIndex,
         status: 'Rejected',
+        hodName: hod.name || hod.username,
         remark: remarkToUse
       });
       if (res.success) {
         showToast('Entry rejected successfully!', 'error');
-        setHistoryEntries(prev => [{ ...entry, status: 'Rejected', remarks: remarkToUse || entry.remarks, actionTime: new Date().toLocaleTimeString() }, ...prev]);
+        setSelectedEntry(null);
+        setHistoryEntries(prev => [{ ...entry, hodName: hod.name || hod.username, status: 'Rejected', remarks: remarkToUse || entry.remarks, actionTime: new Date().toLocaleTimeString() }, ...prev]);
         setEntries(prev => prev.filter(e => e.id !== entry.id));
       } else {
         showToast(res.error || 'Failed to reject entry', 'error');
@@ -127,6 +155,10 @@ export default function HODApprovalPage() {
       maximumFractionDigits: 2
     }).format(amount || 0);
   };
+
+  const availableHods = selectedEntry ? hodUsers.filter(hod =>
+    filterByAccess([selectedEntry], getEntryAccessParams(hod)).length > 0
+  ) : [];
 
   const allGroupHeads = [...new Set([...entries, ...historyEntries].map(e => e.groupHead))].filter(Boolean);
   const allFirmNames = [...new Set([...entries, ...historyEntries].map(e => e.firmName))].filter(Boolean);
@@ -170,23 +202,23 @@ export default function HODApprovalPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-        {[...entries, ...historyEntries].some(entry => !entry.ptNo) && (
+          {[...entries, ...historyEntries].some(entry => !entry.ptNo) && (
+            <button
+              onClick={handleMissingPtNumbers}
+              disabled={assigningPt || loading}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
+            >
+              {assigningPt ? 'Saving PT Numbers...' : 'Generate Missing PT Numbers'}
+            </button>
+          )}
           <button
-            onClick={handleMissingPtNumbers}
+            onClick={() => fetchEntries(true)}
             disabled={assigningPt || loading}
-            className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
+            className="flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-600 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors border border-slate-200 shadow-sm"
           >
-            {assigningPt ? 'Saving PT Numbers...' : 'Generate Missing PT Numbers'}
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-emerald-600' : ''}`} />
+            Refresh Data
           </button>
-        )}
-        <button
-          onClick={() => fetchEntries(true)}
-          disabled={assigningPt || loading}
-          className="flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-600 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors border border-slate-200 shadow-sm"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-emerald-600' : ''}`} />
-          Refresh Data
-        </button>
         </div>
       </div>
 
@@ -194,11 +226,10 @@ export default function HODApprovalPage() {
       <div className="flex border-b border-slate-200 space-x-4">
         <button
           onClick={() => setActiveTab('pending')}
-          className={`pb-3 px-4 text-xs font-bold transition-all border-b-2 flex items-center space-x-2 ${
-            activeTab === 'pending'
-              ? 'border-emerald-500 text-emerald-600'
-              : 'border-transparent text-slate-500 hover:text-slate-900'
-          }`}
+          className={`pb-3 px-4 text-xs font-bold transition-all border-b-2 flex items-center space-x-2 ${activeTab === 'pending'
+            ? 'border-emerald-500 text-emerald-600'
+            : 'border-transparent text-slate-500 hover:text-slate-900'
+            }`}
         >
           <Clock className="w-4 h-4" />
           <span>Pending Approvals</span>
@@ -209,11 +240,10 @@ export default function HODApprovalPage() {
 
         <button
           onClick={() => setActiveTab('history')}
-          className={`pb-3 px-4 text-xs font-bold transition-all border-b-2 flex items-center space-x-2 ${
-            activeTab === 'history'
-              ? 'border-emerald-500 text-emerald-600'
-              : 'border-transparent text-slate-500 hover:text-slate-900'
-          }`}
+          className={`pb-3 px-4 text-xs font-bold transition-all border-b-2 flex items-center space-x-2 ${activeTab === 'history'
+            ? 'border-emerald-500 text-emerald-600'
+            : 'border-transparent text-slate-500 hover:text-slate-900'
+            }`}
         >
           <History className="w-4 h-4" />
           <span>Approval History</span>
@@ -327,9 +357,8 @@ export default function HODApprovalPage() {
                     return (
                       <tr
                         key={entry.id}
-                        className={`hover:bg-slate-50/50 transition-colors ${
-                          isCredit ? 'hover:bg-emerald-50/40' : 'hover:bg-rose-50/40'
-                        }`}
+                        className={`hover:bg-slate-50/50 transition-colors ${isCredit ? 'hover:bg-emerald-50/40' : 'hover:bg-rose-50/40'
+                          }`}
                       >
                         <td className="py-3.5 px-4 font-semibold text-emerald-700 whitespace-nowrap align-middle">
                           {entry.ptNo || '-'}
@@ -420,6 +449,11 @@ export default function HODApprovalPage() {
                             onClick={() => {
                               setSelectedEntry(entry);
                               setHodRemark('');
+                              const matchingHods = hodUsers.filter(hod =>
+                                filterByAccess([entry], getEntryAccessParams(hod)).length > 0
+                              );
+                              setSelectedHod(matchingHods.length === 1 ? matchingHods[0].username : '');
+                              setHodError('');
                               setApprovedAmount(String(entry.debitAmount > 0 ? entry.debitAmount : entry.creditAmount));
                               setApprovalError('');
                             }}
@@ -557,9 +591,8 @@ export default function HODApprovalPage() {
                         {entry.remarks || '-'}
                       </td>
                       <td className="py-3.5 px-4 text-center align-middle">
-                        <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold ${
-                          entry.status === 'Approved' ? 'bg-emerald-100 text-emerald-700 border border-emerald-200' : 'bg-rose-100 text-rose-700 border border-rose-200'
-                        }`}>
+                        <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold ${entry.status === 'Approved' ? 'bg-emerald-100 text-emerald-700 border border-emerald-200' : 'bg-rose-100 text-rose-700 border border-rose-200'
+                          }`}>
                           {entry.status}
                         </span>
                       </td>
@@ -583,7 +616,7 @@ export default function HODApprovalPage() {
       {selectedEntry && createPortal(
         <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 bg-slate-900/60 backdrop-blur-md overflow-y-auto">
           <div className="bg-white border border-slate-200 w-full max-w-lg md:max-w-2xl rounded-2xl p-6 md:p-8 shadow-2xl space-y-5 relative my-auto max-h-[85vh] overflow-y-auto">
-            
+
             {/* MODAL HEADER */}
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -652,6 +685,29 @@ export default function HODApprovalPage() {
             )}
 
             <div>
+              <label htmlFor="hod-name" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                HOD Name *
+              </label>
+              <select
+                id="hod-name"
+                required
+                value={selectedHod}
+                onChange={event => { setSelectedHod(event.target.value); setHodError(''); }}
+                disabled={actionLoading === selectedEntry.id || availableHods.length === 1}
+                aria-invalid={Boolean(hodError)}
+                aria-describedby={hodError ? 'hod-name-error' : 'hod-name-help'}
+                className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded-xl px-4 py-2.5 text-sm text-slate-900 outline-none"
+              >
+                {availableHods.length !== 1 && <option value="">Select HOD Name</option>}
+                {availableHods.map(hod => <option key={hod.username} value={hod.username}>{hod.name || hod.username}</option>)}
+              </select>
+              <p id="hod-name-help" className="mt-1.5 text-xs text-slate-500">
+                {availableHods.length === 1 ? ' ' : availableHods.length > 1 ? '  ' : 'No HOD is assigned to this firm in the Login sheet.'}
+              </p>
+              {hodError && <p id="hod-name-error" role="alert" className="mt-1.5 text-xs text-rose-600">{hodError}</p>}
+            </div>
+
+            <div>
               <label htmlFor="hod-approved-amount" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                 Approved Amount (INR) *
               </label>
@@ -668,7 +724,7 @@ export default function HODApprovalPage() {
                 aria-describedby={approvalError ? 'hod-amount-error' : 'hod-amount-help'}
                 className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded-xl px-4 py-2.5 text-sm font-bold text-slate-900 outline-none"
               />
-              <p id="hod-amount-help" className="mt-1.5 text-xs text-slate-500">Only this amount will be approved. Any remaining amount will be closed and will not stay pending.</p>
+              <p id="hod-amount-help" className="mt-1.5 text-xs text-slate-500">  </p>
               {approvalError && <p id="hod-amount-error" role="alert" className="mt-1.5 text-xs text-rose-600">{approvalError}</p>}
             </div>
 
@@ -691,7 +747,6 @@ export default function HODApprovalPage() {
               <button
                 onClick={() => {
                   handleReject(selectedEntry, hodRemark);
-                  setSelectedEntry(null);
                 }}
                 disabled={actionLoading === selectedEntry.id}
                 className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-xl text-xs font-bold transition-colors flex items-center space-x-1"

@@ -1,4 +1,5 @@
 import { filterByAccess } from '../utils/entryAccess.js';
+import { getFmsLayout } from '../utils/fmsLayout.js';
 
 /**
  * API Service for Pete Cash Management System
@@ -136,8 +137,19 @@ async function postGeneric(action, sheetName, payload = {}) {
 // Send only the cells owned by this action. Older deployed backends may write
 // entire update rows, including empty placeholders over sheet formulas.
 async function updateFmsCells(rowIndex, cells) {
-  if (!rowIndex) return { success: false, error: 'Entry row not found' };
-  for (const [columnIndex, value] of cells) {
+  const rows = await fetchSheetDataFresh('FMS');
+  const layout = getFmsLayout(rows);
+  if (!layout || !Number.isInteger(rowIndex) || rowIndex <= layout.headerIndex + 1 || !rows[rowIndex - 1]) {
+    return { success: false, error: 'Entry or sheet headers not found. Refresh and try again.' };
+  }
+  const allowed = new Set(['Debit Amount', 'Credit Amount', 'HOD Name', 'Remark 1', 'Actual 1', 'Status', 'Actual 2', 'Remark 2']);
+  const resolved = cells.map(([name, value]) => [allowed.has(name) ? layout.column(name) : 0, value]);
+  // Resolve every column before the first write. Missing/duplicate headers must
+  // stop the action, never fall back onto a Planned/Delay or another input cell.
+  if (resolved.some(([columnIndex]) => !columnIndex)) {
+    return { success: false, error: 'Required FMS columns are missing or duplicated. Check the sheet headers.' };
+  }
+  for (const [columnIndex, value] of resolved) {
     const result = await postGeneric('updateCell', 'FMS', { rowIndex, columnIndex, value });
     if (!result.success) return result;
   }
@@ -189,8 +201,21 @@ function mapRowsToEntries(rows) {
   if (reasonIdx === -1) reasonIdx = 8;
   if (personIdx === -1) personIdx = 9;
   if (photoIdx === -1) photoIdx = 10;
-  if (ptIdx === -1) ptIdx = 20; // Column U: PT No
+  if (ptIdx === -1) ptIdx = cleanHeaders.includes('hodname') ? 21 : 20;
 
+  const shifted = cleanHeaders.includes('hodname') ? 1 : 0;
+  const workflowIndex = (name, fallback) => {
+    const index = cleanHeaders.indexOf(name);
+    return index >= 0 ? index : fallback;
+  };
+  const planned1Idx = workflowIndex('planned1', 11);
+  const actual1Idx = workflowIndex('actual1', 12);
+  const hodIdx = cleanHeaders.indexOf('hodname');
+  const statusIdx = workflowIndex('status', 14 + shifted);
+  const remark1Idx = workflowIndex('remark1', 15 + shifted);
+  const planned2Idx = workflowIndex('planned2', 16 + shifted);
+  const actual2Idx = workflowIndex('actual2', 17 + shifted);
+  const remark2Idx = workflowIndex('remark2', 19 + shifted);
   const entries = [];
   for (let i = headerIdx + 1; i < rows.length; i++) {
     const row = rows[i];
@@ -212,13 +237,14 @@ function mapRowsToEntries(rows) {
       photoUrl: row[photoIdx] ? row[photoIdx].toString() : "",
       runningBalance: parseFloat(row[balIdx]) || 0,
       remarks: row[remarkIdx] ? row[remarkIdx].toString() : "",
-      planned1: row[11] ? row[11].toString().trim() : "",
-      actual1: row[12] ? row[12].toString() : "",
-      status: row[14] ? row[14].toString() : (row[12] ? "Approved" : "Pending"),
-      remark1: row[15] ? row[15].toString() : "",
-      planned2: row[16] ? row[16].toString().trim() : "",
-      actual2: row[17] ? row[17].toString() : "",
-      remark2: row[19] ? row[19].toString() : "",
+      planned1: row[planned1Idx] ? row[planned1Idx].toString().trim() : "",
+      actual1: row[actual1Idx] ? row[actual1Idx].toString() : "",
+      status: row[statusIdx] ? row[statusIdx].toString() : (row[actual1Idx] ? "Approved" : "Pending"),
+      hodName: hodIdx >= 0 ? String(row[hodIdx] || '') : '',
+      remark1: row[remark1Idx] ? row[remark1Idx].toString() : "",
+      planned2: row[planned2Idx] ? row[planned2Idx].toString().trim() : "",
+      actual2: row[actual2Idx] ? row[actual2Idx].toString() : "",
+      remark2: row[remark2Idx] ? row[remark2Idx].toString() : "",
       createdBy: row[nameIdx] ? row[nameIdx].toString() : "user@pete.com",
       _rowIndex: i + 1
     });
@@ -245,6 +271,7 @@ function mapRowsToUsers(rows) {
   let passIdx = cleanHeaders.findIndex(h => h.includes("pass"));
   let firmIdx = cleanHeaders.findIndex(h => h.includes("firm"));
   let roleIdx = cleanHeaders.findIndex(h => h.includes("role") || h.includes("assign"));
+  const pageAccessIdx = cleanHeaders.findIndex(h => h.includes("page") && (h.includes("access") || h.includes("acess")));
 
   if (nameIdx === -1) nameIdx = 0;
   if (usernameIdx === -1) usernameIdx = 1;
@@ -267,6 +294,7 @@ function mapRowsToUsers(rows) {
       password: row[passIdx] ? row[passIdx].toString().trim() : "",
       firmName: row[firmIdx] ? row[firmIdx].toString().trim() : "",
       role: row[roleIdx] ? row[roleIdx].toString().trim() : "User",
+      pageAccess: pageAccessIdx >= 0 ? String(row[pageAccessIdx] || "").trim() : "",
       status: "Active",
       createdAt: "",
       _rowIndex: i + 1
@@ -415,7 +443,9 @@ export const api = {
           return match ? Math.max(max, Number(match[1])) : max;
         }, 0);
         const ptNo = `PT-${String(highest + 1).padStart(4, '0')}`;
-        const result = await postGeneric('updateCell', 'FMS', { rowIndex: entry._rowIndex, columnIndex: 21, value: ptNo });
+        const ptColumn = getFmsLayout(latestRows)?.column('PT No');
+        if (!ptColumn) return { success: false, assigned, error: 'PT No header missing or duplicated.' };
+        const result = await postGeneric('updateCell', 'FMS', { rowIndex: entry._rowIndex, columnIndex: ptColumn, value: ptNo });
         if (!result.success) {
           if (result.error?.includes('PT_NUMBER_CONFLICT') && attempt < 2) continue;
           return { success: false, assigned, error: result.error || 'Could not save PT number.' };
@@ -444,7 +474,7 @@ export const api = {
   },
 
   checkUser: async (identifier, inputPassword = '') => {
-    const res = await api.getUsers();
+    const res = await api.getUsers({ force: true });
     if (!res.success || !res.users) {
       return { success: false, error: "Failed to fetch users" };
     }
@@ -471,14 +501,15 @@ export const api = {
     return { success: true, exists: true, user };
   },
 
-  getUsers: async () => {
+  getUsers: async ({ force = false } = {}) => {
     let users = [];
     if (APPSCRIPT_URL) {
-      const rows = await fetchSheetData("Login");
+      const rows = await fetchSheetData("Login", { force });
       if (rows) {
         users = mapRowsToUsers(rows);
         setLocal(MOCK_STORAGE_KEY_USERS, users);
       } else {
+        if (force) return { success: false, error: "Could not refresh Login sheet access", users: [] };
         users = getLocal(MOCK_STORAGE_KEY_USERS);
       }
     } else {
@@ -488,15 +519,17 @@ export const api = {
   },
 
   addUser: async (payload) => {
-    const { name, username, password, firmName, role } = payload;
+    const { name, username, password, firmName, role, pageAccess } = payload;
     const rowData = [
       (name || "").trim(),
       (username || "").trim(),
       (password || "").trim(),
       (firmName || "").trim(),
-      role || "User"
+      role || "User",
+      pageAccess || ""
     ];
-    await postGeneric("insert", "Login", { rowData: JSON.stringify(rowData) });
+    const result = await postGeneric("insert", "Login", { rowData: JSON.stringify(rowData) });
+    if (!result.success) return result;
     const users = getLocal(MOCK_STORAGE_KEY_USERS);
     users.push({
       name: rowData[0],
@@ -505,6 +538,7 @@ export const api = {
       password: rowData[2],
       firmName: rowData[3],
       role: rowData[4],
+      pageAccess: rowData[5],
       status: "Active",
       createdAt: new Date().toISOString()
     });
@@ -514,20 +548,27 @@ export const api = {
 
   updateUser: async (payload) => {
     const users = getLocal(MOCK_STORAGE_KEY_USERS);
-    const user = users.find(u => u.username === payload.username || u.email === payload.email);
+    const existingUser = users.find(u => (payload.username && u.username === payload.username) || (payload.email && u.email === payload.email));
+    const user = existingUser ? { ...existingUser } : null;
     if (!user) return { success: false, error: "User not found in local sync" };
     
     if (payload.name !== undefined) user.name = payload.name;
     if (payload.password !== undefined) user.password = payload.password;
     if (payload.firmName !== undefined) user.firmName = payload.firmName;
     if (payload.role !== undefined) user.role = payload.role;
+    if (payload.pageAccess !== undefined) user.pageAccess = payload.pageAccess;
     if (payload.status !== undefined) user.status = payload.status;
     
     if (user._rowIndex) {
-      const rowData = [user.name, user.username, user.password, user.firmName, user.role];
-      await postGeneric("update", "Login", { rowIndex: user._rowIndex, rowData: JSON.stringify(rowData) });
+      // Write only the account columns owned by this action. Page Access is
+      // independent of Assign Role and must survive credential/firm edits.
+      const cells = [[1, user.name], [2, user.username], [3, user.password], [4, user.firmName], [5, user.role], [6, user.pageAccess || '']];
+      for (const [columnIndex, value] of cells) {
+        const result = await postGeneric('updateCell', 'Login', { rowIndex: user._rowIndex, columnIndex, value });
+        if (!result.success) return result;
+      }
     }
-    setLocal(MOCK_STORAGE_KEY_USERS, users);
+    setLocal(MOCK_STORAGE_KEY_USERS, users.map(item => item === existingUser ? user : item));
     return { success: true, message: "User updated" };
   },
 
@@ -764,7 +805,10 @@ export const api = {
       const rows = await fetchSheetDataFresh('FMS');
       if (!rows) return { success: false, error: 'PT number generate karne ke liye sheet read nahi hui. Dobara try karein.' };
       ptNo = nextPtNoFromRows(rows);
-      rowData[20] = ptNo; // Column U; JSON gaps leave workflow columns untouched.
+      const ptColumn = getFmsLayout(rows)?.column('PT No');
+      if (!ptColumn) return { success: false, error: 'PT No header missing or duplicated.' };
+      rowData.length = 11;
+      rowData[ptColumn - 1] = ptNo; // Resolve by header after any inserted columns.
       const result = await postGeneric('insert', 'FMS', { rowData: JSON.stringify(rowData) });
       if (!result.success) {
         if (result.error?.includes('PT_NUMBER_CONFLICT') && attempt < 2) continue;
@@ -834,6 +878,10 @@ export const api = {
     let entries = getLocal(MOCK_STORAGE_KEY_ENTRIES);
     const entry = entries.find(e => e.id === payload.id || e._rowIndex === payload.rowIndex);
     const status = payload.status || "Approved";
+    const hodName = String(payload.hodName || '').trim();
+    if (!hodName) {
+      return { success: false, error: 'Select HOD Name before approving or rejecting this entry.' };
+    }
     let remark1 = payload.remark || payload.remark1 || "";
     const actual1 = formatDateForSubmit(new Date());
 
@@ -853,12 +901,12 @@ export const api = {
         const auditNote = `Requested: INR ${requestedAmount.toFixed(2)}; Approved: INR ${approvedAmount.toFixed(2)}; Unapproved amount closed: INR ${(requestedAmount - approvedAmount).toFixed(2)}.`;
         remark1 = remark1 ? `${remark1}\n${auditNote}` : auditNote;
       }
-      cells.push([amountField === 'debitAmount' ? 5 : 6, approvedAmount]);
+      cells.push([amountField === 'debitAmount' ? 'Debit Amount' : 'Credit Amount', approvedAmount]);
     }
 
     // Persist the approved amount before marking the whole entry approved.
     const result = await updateFmsCells(payload.rowIndex || entry?._rowIndex, [
-      ...cells, [16, remark1], [13, actual1], [15, status]
+      ...cells, ['HOD Name', hodName], ['Remark 1', remark1], ['Actual 1', actual1], ['Status', status]
     ]);
     if (!result.success) return result;
 
@@ -867,6 +915,7 @@ export const api = {
       entry.status = status;
       entry.actual1 = actual1;
       entry.remark1 = remark1;
+      entry.hodName = hodName;
       entries = recalculateBalances(entries);
       setLocal(MOCK_STORAGE_KEY_ENTRIES, entries);
     }
@@ -893,7 +942,7 @@ export const api = {
     const actual2 = formatDateForSubmit(new Date());
 
     const result = await updateFmsCells(rowIndex, [
-      [18, actual2], [20, remark2]
+      ['Actual 2', actual2], ['Remark 2', remark2]
     ]);
     if (!result.success) return result;
 

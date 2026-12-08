@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
+import { hasPagePermission } from '../utils/pageAccess';
 import Pagination, { usePagination } from '../components/Pagination';
 
 const AVAILABLE_PAGES = [
@@ -67,52 +68,8 @@ const ROLE_PRESETS = [
   }
 ];
 
-function parseRoleToPages(roleStr) {
-  if (!roleStr) return ['Dashboard', 'Create Entry', 'Pete Record'];
-  const lower = String(roleStr).trim().toLowerCase();
-  if (lower === 'admin' || lower.includes('admin')) {
-    return ['Dashboard', 'Create Entry', 'Pete Record', 'HOD Approval', 'Tally Entry', 'User Management'];
-  }
-  if (lower === 'hod') {
-    return ['Dashboard', 'Create Entry', 'Pete Record', 'HOD Approval'];
-  }
-  if (lower === 'user') {
-    return ['Dashboard', 'Create Entry', 'Pete Record'];
-  }
-  
-  const pages = [];
-  if (lower.includes('dashboard')) pages.push('Dashboard');
-  if (lower.includes('create') || lower.includes('entry')) pages.push('Create Entry');
-  if (lower.includes('record') || lower.includes('pete')) pages.push('Pete Record');
-  if (lower.includes('hod') || lower.includes('approval')) pages.push('HOD Approval');
-  if (lower.includes('tally')) pages.push('Tally Entry');
-  if (lower.includes('user management') || lower.includes('users') || lower.includes('manage')) pages.push('User Management');
-  
-  return pages.length > 0 ? pages : ['Dashboard', 'Create Entry', 'Pete Record'];
-}
-
-function serializePagesToRole(selectedPages) {
-  if (selectedPages.length === AVAILABLE_PAGES.length) {
-    return 'Admin';
-  }
-  if (
-    selectedPages.length === 4 &&
-    selectedPages.includes('Dashboard') &&
-    selectedPages.includes('Create Entry') &&
-    selectedPages.includes('Pete Record') &&
-    selectedPages.includes('HOD Approval')
-  ) {
-    return 'HOD';
-  }
-  if (
-    selectedPages.length === 3 &&
-    selectedPages.includes('Dashboard') &&
-    selectedPages.includes('Create Entry') &&
-    selectedPages.includes('Pete Record')
-  ) {
-    return 'User';
-  }
-  return selectedPages.join(', ');
+function parsePageAccess(pageAccess) {
+  return AVAILABLE_PAGES.filter(page => hasPagePermission(pageAccess, page.path)).map(page => page.name);
 }
 
 function parseUserFirms(firmStr) {
@@ -160,6 +117,7 @@ export default function UserManagementPage() {
   const [newIsAllFirms, setNewIsAllFirms] = useState(false);
   const [newSelectedFirms, setNewSelectedFirms] = useState([]);
   const [newCustomFirm, setNewCustomFirm] = useState('');
+  const [newRole, setNewRole] = useState('User');
   const [newSelectedPages, setNewSelectedPages] = useState(['Dashboard', 'Create Entry', 'Pete Record']);
 
   // Modal States - Edit User
@@ -170,6 +128,7 @@ export default function UserManagementPage() {
   const [editIsAllFirms, setEditIsAllFirms] = useState(false);
   const [editSelectedFirms, setEditSelectedFirms] = useState([]);
   const [editCustomFirm, setEditCustomFirm] = useState('');
+  const [editRole, setEditRole] = useState('User');
   const [editSelectedPages, setEditSelectedPages] = useState([]);
 
   const [modalLoading, setModalLoading] = useState(false);
@@ -215,15 +174,10 @@ export default function UserManagementPage() {
   const handleAddUserSubmit = async (e) => {
     e.preventDefault();
     const finalFirm = serializeFirms(newIsAllFirms, newSelectedFirms, newCustomFirm);
-    const finalRole = serializePagesToRole(newSelectedPages);
+    const finalRole = newRole;
 
     if (!newName.trim() || !newUsername.trim() || !newPassword.trim()) {
       alert('Please fill in Name, Username and Password');
-      return;
-    }
-
-    if (newSelectedPages.length === 0) {
-      alert('Please assign at least one page permission to the user');
       return;
     }
 
@@ -235,6 +189,7 @@ export default function UserManagementPage() {
         password: newPassword.trim(),
         firmName: finalFirm,
         role: finalRole,
+        pageAccess: newSelectedPages.join(', '),
         status: 'Active'
       });
 
@@ -247,6 +202,7 @@ export default function UserManagementPage() {
         setNewIsAllFirms(false);
         setNewSelectedFirms(firmNamesOptions.length > 0 ? [firmNamesOptions[0]] : []);
         setNewCustomFirm('');
+        setNewRole('User');
         setNewSelectedPages(['Dashboard', 'Create Entry', 'Pete Record']);
         fetchUsers();
       } else {
@@ -279,7 +235,8 @@ export default function UserManagementPage() {
     }
 
     // Parse role/pages
-    const parsedPages = parseRoleToPages(u.role);
+    setEditRole(u.role || 'User');
+    const parsedPages = parsePageAccess(u.pageAccess);
     setEditSelectedPages(parsedPages);
   };
 
@@ -287,15 +244,10 @@ export default function UserManagementPage() {
     e.preventDefault();
     if (!editUser) return;
     const finalFirm = serializeFirms(editIsAllFirms, editSelectedFirms, editCustomFirm);
-    const finalRole = serializePagesToRole(editSelectedPages);
+    const finalRole = editRole;
 
     if (!editName.trim() || !editUsername.trim() || !editPassword.trim()) {
       alert('Please fill in Name and Password');
-      return;
-    }
-
-    if (editSelectedPages.length === 0) {
-      alert('Please assign at least one page permission to the user');
       return;
     }
 
@@ -306,7 +258,8 @@ export default function UserManagementPage() {
         name: editName.trim(),
         password: editPassword.trim(),
         firmName: finalFirm,
-        role: finalRole
+        role: finalRole,
+        pageAccess: editSelectedPages.join(', ')
       });
 
       if (res.success) {
@@ -374,7 +327,8 @@ export default function UserManagementPage() {
       (u.username && u.username.toLowerCase().includes(s)) ||
       (u.email && u.email.toLowerCase().includes(s)) ||
       (u.firmName && u.firmName.toLowerCase().includes(s)) ||
-      (u.role && u.role.toLowerCase().includes(s))
+      (u.role && u.role.toLowerCase().includes(s)) ||
+      (u.pageAccess && u.pageAccess.toLowerCase().includes(s))
     );
   });
 
@@ -443,6 +397,7 @@ export default function UserManagementPage() {
                 <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">User name</th>
                 <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Password</th>
                 <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Firm name(s)</th>
+                <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Assign Role</th>
                 <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Assigned Page Permissions</th>
                 <th className="py-3.5 px-4 text-center bg-slate-100 whitespace-nowrap align-middle">Actions</th>
               </tr>
@@ -450,7 +405,7 @@ export default function UserManagementPage() {
             <tbody className="divide-y divide-slate-100 text-xs">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-slate-500 align-middle">
+                  <td colSpan={7} className="py-12 text-center text-slate-500 align-middle">
                     <div className="inline-flex items-center space-x-2">
                       <div className="w-4 h-4 border-2 border-emerald-500/30 border-t-emerald-500 rounded-full animate-spin" />
                       <span>Fetching users list...</span>
@@ -461,8 +416,8 @@ export default function UserManagementPage() {
                 pager.pageItems.map((u, idx) => {
                   const firmParts = (u.firmName || '').split(',').map(f => f.trim()).filter(Boolean);
                   const isAll = !u.firmName || u.firmName === 'All' || firmParts.includes('All');
-                  const rolePages = parseRoleToPages(u.role);
-                  const isFullAdmin = u.role === 'Admin' || rolePages.length === AVAILABLE_PAGES.length;
+                  const rolePages = parsePageAccess(u.pageAccess);
+                  const isFullAdmin = rolePages.length === AVAILABLE_PAGES.length;
 
                   return (
                     <tr key={u.username || u.email || idx} className="hover:bg-slate-50 transition-colors">
@@ -508,19 +463,17 @@ export default function UserManagementPage() {
                         </div>
                       </td>
 
-                      {/* 5. Assigned Page Permissions */}
+                      <td className="py-3.5 px-4 font-semibold text-slate-700 align-middle">{u.role || '-'}</td>
+                      {/* Assigned Page Permissions */}
                       <td className="py-3.5 px-4 align-middle">
                         <div className="flex flex-wrap gap-1 max-w-md">
                           {isFullAdmin ? (
                             <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700 border border-amber-200">
                               <ShieldCheck className="w-3 h-3" />
-                              <span>Admin (All Pages Access)</span>
+                              <span>All Pages Access</span>
                             </span>
-                          ) : u.role === 'HOD' ? (
-                            <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-700 border border-purple-200">
-                              <ShieldCheck className="w-3 h-3" />
-                              <span>HOD (4 Pages Access)</span>
-                            </span>
+                          ) : rolePages.length === 0 ? (
+                            <span className="text-xs text-slate-400">No pages assigned</span>
                           ) : (
                             rolePages.map((page, pi) => {
                               const isTally = page === 'Tally Entry';
@@ -573,7 +526,7 @@ export default function UserManagementPage() {
                 })
               ) : (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500 text-xs align-middle">
+                  <td colSpan={7} className="py-8 text-center text-slate-500 text-xs align-middle">
                     No users match your query.
                   </td>
                 </tr>
@@ -730,17 +683,22 @@ export default function UserManagementPage() {
                 )}
               </div>
 
-              {/* ASSIGN ROLE & PAGE ACCESS (MULTI-SELECT WITH TALLY ENTRY) */}
+              <label className="block text-xs font-bold text-slate-700">Assign Role
+                  <select value={newRole} onChange={event => setNewRole(event.target.value)} className="ml-3 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                    {[...new Set(['Admin', 'HOD', 'User', 'Tally Operator', newRole])].filter(Boolean).map(role => <option key={role} value={role}>{role}</option>)}
+                  </select>
+                </label>
+              {/* Independent role and page permissions */}
               <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-3.5 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-center space-x-2">
                     <Shield className="w-4 h-4 text-emerald-600" />
-                    <span className="font-bold text-slate-800 text-xs">Assign Role & Page Access *</span>
+                    <span className="font-bold text-slate-800 text-xs">Page Access</span>
                   </div>
 
                   {/* Preset Quick Buttons */}
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[10px] text-slate-400 font-medium mr-1">Presets:</span>
+                    <span className="text-[10px] text-slate-400 font-medium mr-1">Page presets:</span>
                     {ROLE_PRESETS.map((preset) => (
                       <button
                         type="button"
@@ -801,7 +759,7 @@ export default function UserManagementPage() {
 
                 <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-200">
                   <span>Selected Access: <strong>{newSelectedPages.length} of {AVAILABLE_PAGES.length} Pages</strong></span>
-                  <span className="font-semibold text-emerald-700">Role: {serializePagesToRole(newSelectedPages)}</span>
+                  <span className="font-semibold text-emerald-700">Role: {newRole}</span>
                 </div>
               </div>
             </div>
@@ -973,17 +931,22 @@ export default function UserManagementPage() {
                 )}
               </div>
 
-              {/* ASSIGN ROLE & PAGE ACCESS (MULTI-SELECT WITH TALLY ENTRY) */}
+              <label className="block text-xs font-bold text-slate-700">Assign Role
+                  <select value={editRole} onChange={event => setEditRole(event.target.value)} className="ml-3 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                    {[...new Set(['Admin', 'HOD', 'User', 'Tally Operator', editRole])].filter(Boolean).map(role => <option key={role} value={role}>{role}</option>)}
+                  </select>
+                </label>
+              {/* Independent role and page permissions */}
               <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-3.5 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-center space-x-2">
                     <Shield className="w-4 h-4 text-emerald-600" />
-                    <span className="font-bold text-slate-800 text-xs">Assign Role & Page Access *</span>
+                    <span className="font-bold text-slate-800 text-xs">Page Access</span>
                   </div>
 
                   {/* Preset Quick Buttons */}
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[10px] text-slate-400 font-medium mr-1">Presets:</span>
+                    <span className="text-[10px] text-slate-400 font-medium mr-1">Page presets:</span>
                     {ROLE_PRESETS.map((preset) => (
                       <button
                         type="button"
@@ -1044,7 +1007,7 @@ export default function UserManagementPage() {
 
                 <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-200">
                   <span>Selected Access: <strong>{editSelectedPages.length} of {AVAILABLE_PAGES.length} Pages</strong></span>
-                  <span className="font-semibold text-emerald-700">Role: {serializePagesToRole(editSelectedPages)}</span>
+                  <span className="font-semibold text-emerald-700">Role: {editRole}</span>
                 </div>
               </div>
             </div>

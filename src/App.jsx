@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { getDefaultPage } from './utils/pageAccess';
 
 import Layout from './components/Layout';
 import LoginPage from './pages/LoginPage';
@@ -39,7 +40,8 @@ function PageAccessRoute({ pagePath, children }) {
 
   if (!user) return <Navigate to="/login" replace />;
   if (hasPermission && !hasPermission(pagePath)) {
-    return <Navigate to="/" replace />;
+    const fallback = getDefaultPage(user.pageAccess);
+    return fallback ? <Navigate to={fallback} replace /> : <div className="p-6">No pages assigned. Contact your administrator.</div>;
   }
 
   return children;
@@ -60,7 +62,7 @@ export default function App() {
               </ProtectedRoute>
             }
           >
-            <Route index element={<DashboardPage />} />
+            <Route index element={<PageAccessRoute pagePath="/"><DashboardPage /></PageAccessRoute>} />
             <Route
               path="create-entry"
               element={

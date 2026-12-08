@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
+import { filterByAccess, getEntryAccessParams } from '../utils/entryAccess';
 import DateInputMDY from '../components/DateInputMDY';
 
 // Hardcoded options removed. Data is now fetched dynamically from the Master sheet.
@@ -108,17 +109,15 @@ export default function CreateEntryPage() {
       setLoadingMaster(true);
       try {
         const [bal, masterRes, usersRes] = await Promise.all([
-          api.getLatestBalance(),
+          api.getEntries({ ...getEntryAccessParams(user), status: 'Approved', limit: 100000 }),
           api.getMasterData(),
           api.getUsers()
         ]);
-        setCurrentBalance(bal);
+        setCurrentBalance((bal.entries || []).reduce((total, entry) => total + entry.creditAmount - entry.debitAmount, 0));
         if (usersRes && usersRes.success && usersRes.users) {
           const names = [...new Set(usersRes.users.map(u => u.name || u.username).filter(Boolean))];
           setUserList(names);
-          if (!userName && names.length > 0) {
-            setUserName(user?.name || user?.username || names[0]);
-          }
+          setUserName(previous => previous || user?.name || user?.username || names[0] || '');
         }
         if (masterRes.success && masterRes.data) {
           setMasterData(masterRes.data);
@@ -131,18 +130,22 @@ export default function CreateEntryPage() {
       }
     }
     fetchData();
-  }, []);
+  }, [user]);
 
   // Compute unique dropdown options from Master Data
   const safeMasterData = Array.isArray(masterData) ? masterData : [];
   const departments = [...new Set(safeMasterData.map(d => d.department))].filter(Boolean);
   const groupHeads = [...new Set(safeMasterData.map(d => d.groupHead))].filter(Boolean);
-  const firmNames = [...new Set(safeMasterData.map(d => d.firmName))].filter(Boolean);
+  const accessParams = getEntryAccessParams(user);
+  const assignedFirms = String(user?.firmName || '').split(',').map(firm => firm.trim()).filter(Boolean);
+  const allFirms = assignedFirms.some(firm => firm.toLowerCase() === 'all');
+  const allowedMaster = filterByAccess(safeMasterData, accessParams);
+  const firmNames = [...new Set([...allowedMaster.map(d => d.firmName), ...(allFirms ? [] : assignedFirms)])].filter(Boolean);
   
   // Always add 'Other' at the end of departments and group heads
   if (!departments.includes('Other')) departments.push('Other');
   if (!groupHeads.includes('Other')) groupHeads.push('Other');
-  if (!firmNames.includes('Other')) firmNames.push('Other');
+  if (allFirms && !firmNames.includes('Other')) firmNames.push('Other');
 
   // Compute Live Running Balance Preview
   const numAmount = parseFloat(amount) || 0;
@@ -193,6 +196,11 @@ export default function CreateEntryPage() {
       return;
     }
 
+    if (!filterByAccess([{ firmName: finalFirmName }], accessParams).length) {
+      setErrorMsg('This firm is not assigned to your account.');
+      return;
+    }
+
     if (numAmount <= 0) {
       setErrorMsg('Please enter a valid Amount greater than 0.');
       return;
@@ -222,9 +230,9 @@ export default function CreateEntryPage() {
         setPtPreview(res.ptNo || 'Unavailable');
         setSuccessToast({
           message: res.ptNo ? `Pete Entry ${res.ptNo} created successfully!` : 'Pete Entry created successfully!',
-          balance: res.balance !== undefined ? res.balance : liveBalancePreview
+          balance: liveBalancePreview
         });
-        setCurrentBalance(res.balance !== undefined ? res.balance : liveBalancePreview);
+        setCurrentBalance(liveBalancePreview);
 
         // Auto reset form or redirect after delay
         setTimeout(() => {
