@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   PlusCircle, 
@@ -21,13 +21,22 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { filterByAccess, getEntryAccessParams } from '../utils/entryAccess';
+import { toViewUrl } from '../utils/driveUrl';
 import DateInputMDY from '../components/DateInputMDY';
+import Pagination, { usePagination } from '../components/Pagination';
 
-// Hardcoded options removed. Data is now fetched dynamically from the Master sheet.
+const entryColumns = ['PT No', 'Firm', 'Name (User/Person)', 'Debit', 'Credit', 'Reason', 'Group Head', 'Photo', 'Running Balance', 'Remark', 'Status'];
+const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
+const entryFilterFields = [
+  { key: 'firmName', label: 'Firm', allLabel: 'All Firms' },
+  { key: 'name', label: 'User Name', allLabel: 'All Users' },
+  { key: 'groupHead', label: 'Group Head', allLabel: 'All Group Heads' }
+];
 
 export default function CreateEntryPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const entryDialog = useRef(null);
 
   const now = new Date();
   const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -77,6 +86,9 @@ export default function CreateEntryPage() {
 
   const [currentBalance, setCurrentBalance] = useState(0);
   const [loadingBalance, setLoadingBalance] = useState(true);
+  const [entries, setEntries] = useState([]);
+  const [entriesError, setEntriesError] = useState(false);
+  const [entryFilters, setEntryFilters] = useState({});
   
   // Master data state
   const [masterData, setMasterData] = useState([]);
@@ -102,18 +114,36 @@ export default function CreateEntryPage() {
     return () => { active = false; };
   }, []);
 
-  // Fetch current latest balance and master data on load
+  useEffect(() => {
+    let active = true;
+    setEntries([]);
+    setEntryFilters({});
+    setEntriesError(false);
+    setLoadingBalance(true);
+    api.getEntries({ ...getEntryAccessParams(user), limit: 100000, force: true })
+      .then(result => {
+        if (!active) return;
+        if (!result.success) throw new Error(result.error || 'Failed to load HOD approval entries.');
+        const records = result.entries || [];
+        setEntries(records.filter(entry => entry.status !== 'Rejected'));
+        setCurrentBalance(records.reduce((total, entry) => (
+          entry.status === 'Approved' || !entry.status ? total + entry.creditAmount - entry.debitAmount : total
+        ), 0));
+      })
+      .catch(() => { if (active) setEntriesError(true); })
+      .finally(() => { if (active) setLoadingBalance(false); });
+    return () => { active = false; };
+  }, [user]);
+
+  // Fetch form options on load
   useEffect(() => {
     async function fetchData() {
-      setLoadingBalance(true);
       setLoadingMaster(true);
       try {
-        const [bal, masterRes, usersRes] = await Promise.all([
-          api.getEntries({ ...getEntryAccessParams(user), status: 'Approved', limit: 100000 }),
+        const [masterRes, usersRes] = await Promise.all([
           api.getMasterData(),
           api.getUsers()
         ]);
-        setCurrentBalance((bal.entries || []).reduce((total, entry) => total + entry.creditAmount - entry.debitAmount, 0));
         if (usersRes && usersRes.success && usersRes.users) {
           const names = [...new Set(usersRes.users.map(u => u.name || u.username).filter(Boolean))];
           setUserList(names);
@@ -125,7 +155,6 @@ export default function CreateEntryPage() {
       } catch (err) {
         console.error('Failed to fetch data:', err);
       } finally {
-        setLoadingBalance(false);
         setLoadingMaster(false);
       }
     }
@@ -271,13 +300,115 @@ export default function CreateEntryPage() {
   const filteredGroupHeads = groupHeads.filter((gh) =>
     gh.toLowerCase().includes(groupHeadSearch.toLowerCase())
   );
+  const filteredEntries = entries.filter(entry =>
+    entryFilterFields.every(({ key }) => !entryFilters[key] || entry[key] === entryFilters[key])
+  );
+  const pager = usePagination(filteredEntries, 15, JSON.stringify(entryFilters));
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6 pb-12 animate-fade-in">
+    <div className="space-y-6 pb-12 animate-fade-in">
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        onClick={() => entryDialog.current.showModal()}
+        className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-emerald-700"
+      >
+        <PlusCircle className="h-5 w-5" />
+        Create Pete Entry
+      </button>
+
+      <section aria-labelledby="entry-approvals-title" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-col gap-4 px-4 py-4 lg:flex-row lg:items-end lg:justify-between">
+          <h2 id="entry-approvals-title" className="text-base font-bold text-slate-900">HOD Approval</h2>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {entryFilterFields.map(({ key, label, allLabel }) => (
+              <label key={key} className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">
+                {label}
+                <select
+                  value={entryFilters[key] || ''}
+                  onChange={event => setEntryFilters({ ...entryFilters, [key]: event.target.value })}
+                  className="w-full min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 focus:border-emerald-500"
+                >
+                  <option value="">{allLabel}</option>
+                  {[...new Set(entries.map(entry => entry[key]).filter(Boolean))]
+                    .sort((first, second) => first.localeCompare(second))
+                    .map(option => <option key={option} value={option}>{option}</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table aria-labelledby="entry-approvals-title" className="w-full text-left text-xs [&_td]:px-4 [&_td]:py-3.5">
+            <thead className="bg-slate-100 text-slate-700">
+              <tr>
+                {entryColumns.map(column => (
+                  <th key={column} scope="col" className="whitespace-nowrap px-4 py-3.5">{column}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-slate-700">
+              {loadingBalance || entriesError || filteredEntries.length === 0 ? (
+                <tr>
+                  <td colSpan={entryColumns.length} className="text-center text-slate-500" aria-live="polite">
+                    {loadingBalance ? 'Loading entries...' : entriesError ? 'Could not load entries.' : entries.length > 0 ? 'No entries match the selected filters.' : 'No entries found.'}
+                  </td>
+                </tr>
+              ) : pager.pageItems.map(entry => {
+                const hodApproved = entry.status === 'Approved' || Boolean(entry.actual1);
+                const completed = hodApproved && (Boolean(entry.actual2) || entry.remark2 === 'Verified');
+                const photoUrl = toViewUrl(entry.photoUrl?.split(/,\s*(?=https?:\/\/|data:)/i)[0]);
+                return (
+                  <tr key={entry.id} className="hover:bg-slate-50">
+                    <td className="whitespace-nowrap font-bold text-emerald-700">{entry.ptNo || '-'}</td>
+                    <td className="whitespace-nowrap font-semibold">{entry.firmName || '-'}</td>
+                    <td className="whitespace-nowrap">
+                      <span className="font-semibold">{entry.name || '-'}</span>
+                      {entry.personName && <span className="block text-slate-500">{entry.personName}</span>}
+                    </td>
+                    <td className="whitespace-nowrap text-rose-600 tabular-nums">{entry.debitAmount > 0 ? currency.format(entry.debitAmount) : '-'}</td>
+                    <td className="whitespace-nowrap text-emerald-700 tabular-nums">{entry.creditAmount > 0 ? currency.format(entry.creditAmount) : '-'}</td>
+                    <td className="min-w-32">{entry.reason || '-'}</td>
+                    <td className="whitespace-nowrap">{entry.groupHead || '-'}</td>
+                    <td>
+                      {/^https?:\/\//i.test(photoUrl) ? (
+                        <a href={photoUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-emerald-700 underline">View</a>
+                      ) : /^data:image\//i.test(photoUrl) ? (
+                        <img src={photoUrl} alt="Receipt" loading="lazy" className="h-10 w-10 rounded object-contain" />
+                      ) : '-'}
+                    </td>
+                    <td className="whitespace-nowrap tabular-nums">{currency.format(entry.runningBalance || 0)}</td>
+                    <td className="min-w-32 whitespace-pre-line">{entry.remark1 || entry.remarks || '-'}</td>
+                    <td>
+                      <span className={`whitespace-nowrap rounded-full px-2.5 py-1 font-semibold ${completed ? 'bg-emerald-100 text-emerald-800' : hodApproved ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'}`}>
+                        {completed ? 'Completed' : hodApproved ? 'Pending in Tally Entry' : 'Pending Approval'}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {filteredEntries.length > 0 && <Pagination pager={pager} />}
+      </section>
+
+      <dialog
+        ref={entryDialog}
+        aria-labelledby="create-pete-entry-title"
+        onCancel={event => { if (submitting || successToast) event.preventDefault(); }}
+        className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto rounded-2xl bg-slate-50 p-4 shadow-2xl backdrop:bg-slate-900/60 sm:p-6"
+      >
+      <div className="mb-3 flex justify-end">
+        <button type="button" aria-label="Close Create Pete Entry" disabled={submitting || Boolean(successToast)} onClick={() => entryDialog.current.close()} className="rounded-lg p-2 text-slate-600 hover:bg-slate-200 disabled:opacity-50">
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+      <div className="space-y-6">
       {/* PAGE TITLE & LIVE BALANCE CARD */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white/80 p-5 rounded-2xl border border-slate-200 backdrop-blur-md shadow-sm">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Create Pete Entry</h1>
+          <h1 id="create-pete-entry-title" className="text-2xl font-bold text-slate-900 tracking-tight">Create Pete Entry</h1>
           <p className="mt-2 inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700" aria-live="polite">
             <span>{successToast ? 'Pete No:' : 'Next Pete No:'}</span>
             <span className="font-extrabold tabular-nums">{ptPreview}</span>
@@ -679,6 +810,8 @@ export default function CreateEntryPage() {
           </button>
         </div>
       </form>
+      </div>
+      </dialog>
     </div>
   );
 }
