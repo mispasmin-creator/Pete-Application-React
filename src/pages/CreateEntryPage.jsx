@@ -34,7 +34,7 @@ const entryFilterFields = [
 ];
 
 export default function CreateEntryPage() {
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
   const navigate = useNavigate();
   const entryDialog = useRef(null);
 
@@ -86,7 +86,7 @@ export default function CreateEntryPage() {
 
   const [currentBalance, setCurrentBalance] = useState(0);
   const [loadingBalance, setLoadingBalance] = useState(true);
-  const [entries, setEntries] = useState([]);
+  const [entryResult, setEntryResult] = useState(null);
   const [entriesError, setEntriesError] = useState(false);
   const [entryFilters, setEntryFilters] = useState({});
   
@@ -116,24 +116,25 @@ export default function CreateEntryPage() {
 
   useEffect(() => {
     let active = true;
-    setEntries([]);
+    setEntryResult(null);
     setEntryFilters({});
     setEntriesError(false);
     setLoadingBalance(true);
-    api.getEntries({ ...getEntryAccessParams(user), limit: 100000, force: true })
-      .then(result => {
+    const entryScope = isAdmin ? {} : { createdBy: [user?.username, user?.email, user?.name] };
+    Promise.all([
+      api.getEntries({ ...entryScope, limit: 100000, force: true }),
+      api.getEntries({ ...getEntryAccessParams(user), status: 'Approved', limit: 100000, force: true })
+    ])
+      .then(([result, balanceResult]) => {
         if (!active) return;
         if (!result.success) throw new Error(result.error || 'Failed to load HOD approval entries.');
-        const records = result.entries || [];
-        setEntries(records.filter(entry => entry.status !== 'Rejected'));
-        setCurrentBalance(records.reduce((total, entry) => (
-          entry.status === 'Approved' || !entry.status ? total + entry.creditAmount - entry.debitAmount : total
-        ), 0));
+        setEntryResult({ user, isAdmin, entries: (result.entries || []).filter(entry => entry.status !== 'Rejected') });
+        setCurrentBalance((balanceResult.entries || []).reduce((total, entry) => total + entry.creditAmount - entry.debitAmount, 0));
       })
       .catch(() => { if (active) setEntriesError(true); })
       .finally(() => { if (active) setLoadingBalance(false); });
     return () => { active = false; };
-  }, [user]);
+  }, [user, isAdmin]);
 
   // Fetch form options on load
   useEffect(() => {
@@ -300,9 +301,10 @@ export default function CreateEntryPage() {
   const filteredGroupHeads = groupHeads.filter((gh) =>
     gh.toLowerCase().includes(groupHeadSearch.toLowerCase())
   );
-  const filteredEntries = entries.filter(entry =>
+  const entries = entryResult?.user === user && entryResult?.isAdmin === isAdmin ? entryResult.entries : [];
+  const filteredEntries = isAdmin ? entries.filter(entry =>
     entryFilterFields.every(({ key }) => !entryFilters[key] || entry[key] === entryFilters[key])
-  );
+  ) : entries;
   const pager = usePagination(filteredEntries, 15, JSON.stringify(entryFilters));
 
   return (
@@ -320,7 +322,7 @@ export default function CreateEntryPage() {
       <section aria-labelledby="entry-approvals-title" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-col gap-4 px-4 py-4 lg:flex-row lg:items-end lg:justify-between">
           <h2 id="entry-approvals-title" className="text-base font-bold text-slate-900">HOD Approval</h2>
-          <div className="grid gap-3 sm:grid-cols-3">
+          {isAdmin && <div className="grid gap-3 sm:grid-cols-3">
             {entryFilterFields.map(({ key, label, allLabel }) => (
               <label key={key} className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">
                 {label}
@@ -336,7 +338,7 @@ export default function CreateEntryPage() {
                 </select>
               </label>
             ))}
-          </div>
+          </div>}
         </div>
         <div className="overflow-x-auto">
           <table aria-labelledby="entry-approvals-title" className="w-full text-left text-xs [&_td]:px-4 [&_td]:py-3.5">
