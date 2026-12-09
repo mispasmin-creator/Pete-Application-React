@@ -22,10 +22,11 @@ import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { filterByAccess, getEntryAccessParams } from '../utils/entryAccess';
 import { toViewUrl } from '../utils/driveUrl';
+import { formatMDY } from '../utils/dateFormat';
 import DateInputMDY from '../components/DateInputMDY';
 import Pagination, { usePagination } from '../components/Pagination';
 
-const entryColumns = ['PT No', 'Firm', 'Name (User/Person)', 'Debit', 'Credit', 'Reason', 'Group Head', 'Photo', 'Running Balance', 'Remark', 'Status'];
+const entryColumns = ['PT No', 'Firm', 'Name (User/Person)', 'Date', 'Debit', 'Credit', 'Reason', 'Group Head', 'Photo', 'Running Balance', 'Remark', 'Status'];
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 const entryFilterFields = [
   { key: 'firmName', label: 'Firm', allLabel: 'All Firms' },
@@ -368,6 +369,7 @@ export default function CreateEntryPage() {
                       <span className="font-semibold">{entry.name || '-'}</span>
                       {entry.personName && <span className="block text-slate-500">{entry.personName}</span>}
                     </td>
+                    <td className="whitespace-nowrap">{formatMDY(entry.date)}</td>
                     <td className="whitespace-nowrap text-rose-600 tabular-nums">{entry.debitAmount > 0 ? currency.format(entry.debitAmount) : '-'}</td>
                     <td className="whitespace-nowrap text-emerald-700 tabular-nums">{entry.creditAmount > 0 ? currency.format(entry.creditAmount) : '-'}</td>
                     <td className="min-w-32">{entry.reason || '-'}</td>
