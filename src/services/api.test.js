@@ -5,10 +5,12 @@ import { build } from 'vite';
 import { getEntryAccessParams } from '../utils/entryAccess.js';
 import { isApprovedEntry } from '../utils/entryStatus.js';
 
-test('sheet records include own pending entries while balances exclude unapproved amounts', async () => {
+for (const batchEnabled of [false, true]) {
+test(`sheet approval and balances with batch updates ${batchEnabled ? 'enabled' : 'disabled (default)'}`, async () => {
   const bundle = await build({
     configFile: false,
     logLevel: 'silent',
+    define: { 'import.meta.env.VITE_FMS_BATCH_UPDATES': JSON.stringify(String(batchEnabled)) },
     build: {
       lib: { entry: fileURLToPath(new URL('./api.js', import.meta.url)), formats: ['es'] },
       write: false,
@@ -93,11 +95,12 @@ test('sheet records include own pending entries while balances exclude unapprove
     // Approval and tally must never send row-wide blank placeholders: legacy
     // deployments can overwrite Planned/Delay array formulas with those blanks.
     const writes = [];
+    let unsupportedActionError = 'Error: Unknown action: updateCells';
     globalThis.fetch = async (input, options) => {
       if (options.method === 'GET') return { text: async () => JSON.stringify({ success: true, data: rows }) };
       const url = new URL(input);
       if (url.searchParams.get('action') === 'updateCells') {
-        return { text: async () => JSON.stringify({ success: false, error: 'Unknown action: updateCells' }) };
+        return { text: async () => JSON.stringify({ success: false, error: unsupportedActionError }) };
       }
       writes.push(url);
       return { text: async () => JSON.stringify({ success: true }) };
@@ -106,6 +109,12 @@ test('sheet records include own pending entries while balances exclude unapprove
     assert.deepEqual(writes.map(url => Number(url.searchParams.get('columnIndex'))), [15, 17, 13, 16]);
     assert.ok(writes.every(url => url.searchParams.get('action') === 'updateCell' && url.searchParams.get('sheetName') === 'FMS'));
     assert.equal(writes[0].searchParams.get('value'), 'Anjali prasad');
+    for (const message of ['Unknown action: updateCells', ' Error: Unknown action: updateCells\n']) {
+      unsupportedActionError = message;
+      writes.length = 0;
+      assert.equal((await api.approveEntry({ hodName: 'Anjali prasad', rowIndex: 2 })).success, true);
+      assert.deepEqual(writes.map(url => Number(url.searchParams.get('columnIndex'))), [15, 17, 13, 16]);
+    }
     writes.length = 0;
     assert.equal((await api.verifyTallyEntry({ rowIndex: 2 })).success, true);
     assert.deepEqual(writes.map(url => Number(url.searchParams.get('columnIndex'))), [19, 21]);
@@ -125,8 +134,10 @@ test('sheet records include own pending entries while balances exclude unapprove
     globalThis.fetch = async (input, options) => {
       const url = new URL(input);
       if (options.method === 'POST') {
-        assert.equal(url.searchParams.get('action'), 'updateCells');
-        const cells = JSON.parse(options.body.get('cells'));
+        assert.equal(url.searchParams.get('action'), batchEnabled ? 'updateCells' : 'updateCell');
+        const cells = batchEnabled ? JSON.parse(options.body.get('cells')) : [{
+          columnIndex: Number(url.searchParams.get('columnIndex')), value: url.searchParams.get('value')
+        }];
         batchRequests.push(cells);
         for (const cell of cells) {
           const cellUrl = new URL(url);
@@ -151,8 +162,8 @@ test('sheet records include own pending entries while balances exclude unapprove
     assert.equal(approvalWrites.length, 0);
     const partial = await api.approveEntry({ hodName: 'Anjali prasad', rowIndex: 2, approvedAmount: 200, remark: 'Bill checked' });
     assert.equal(partial.success, true);
-    assert.equal(batchRequests.length, 1);
-    assert.equal(batchRequests[0].length, 5);
+    assert.equal(batchRequests.length, batchEnabled ? 1 : 5);
+    assert.equal(batchRequests[0].length, batchEnabled ? 5 : 1);
     assert.equal(partial.entry.debitAmount, 200);
     assert.equal(partial.entry.hodName, 'Anjali prasad');
     assert.match(partial.entry.remark1, /^Bill checked/);
@@ -273,3 +284,4 @@ test('sheet records include own pending entries while balances exclude unapprove
     else globalThis.localStorage = originalStorage;
   }
 });
+}

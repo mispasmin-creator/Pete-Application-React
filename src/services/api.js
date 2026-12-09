@@ -9,6 +9,8 @@ import { getFmsLayout } from '../utils/fmsLayout.js';
  */
 
 const APPSCRIPT_URL = (import.meta.env.VITE_APPSCRIPT_URL || "https://script.google.com/macros/s/AKfycbzfsDq0UaJ81eXDVzQ9Qn9rHiyqTovbGqsZOJQRdWbSscRH0_XiTu3A-H3L7QY3lliJBQ/exec").trim();
+// Enable only after the matching Apps Script deployment supports updateCells.
+const FMS_BATCH_UPDATES = import.meta.env.VITE_FMS_BATCH_UPDATES === 'true';
 
 const MOCK_STORAGE_KEY_ENTRIES = "pete_cash_entries";
 const MOCK_STORAGE_KEY_USERS = "pete_cash_users";
@@ -167,12 +169,14 @@ async function updateFmsCells(rowIndex, cells) {
   if (resolved.some(([columnIndex]) => !columnIndex)) {
     return { success: false, error: 'Required FMS columns are missing or duplicated. Check the sheet headers.' };
   }
-  const batch = await postGeneric('updateCells', 'FMS', {
-    rowIndex, cells: resolved.map(([columnIndex, value]) => ({ columnIndex, value }))
-  });
-  // Only an explicit unsupported-action response is safe to retry on an older
-  // deployment. Never retry an ambiguous network failure or partial save.
-  if (batch.success || !/^Unknown action: updateCells$/.test(batch.error || '')) return batch;
+  if (FMS_BATCH_UPDATES) {
+    const batch = await postGeneric('updateCells', 'FMS', {
+      rowIndex, cells: resolved.map(([columnIndex, value]) => ({ columnIndex, value }))
+    });
+    // Retry only explicit unsupported-action errors, never ambiguous saves.
+    const unsupportedBatch = /^(?:Error:\s*)?Unknown action:\s*updateCells\s*$/i.test(String(batch.error || '').trim());
+    if (batch.success || !unsupportedBatch) return batch;
+  }
   for (const [columnIndex, value] of resolved) {
     const result = await postGeneric('updateCell', 'FMS', { rowIndex, columnIndex, value });
     if (!result.success) return result;
