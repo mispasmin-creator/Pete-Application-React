@@ -6,7 +6,8 @@ import { getEntryAccessParams } from '../utils/entryAccess.js';
 import { isApprovedEntry } from '../utils/entryStatus.js';
 
 for (const batchEnabled of [false, true]) {
-test(`sheet approval and balances with batch updates ${batchEnabled ? 'enabled' : 'disabled (default)'}`, async () => {
+test(`sheet approval and balances with batch updates ${batchEnabled ? 'enabled' : 'disabled (default)'}`, async t => {
+  t.mock.method(console, 'warn', () => {});
   const bundle = await build({
     configFile: false,
     logLevel: 'silent',
@@ -218,6 +219,36 @@ test(`sheet approval and balances with batch updates ${batchEnabled ? 'enabled' 
       assert.equal(storage.get('pete_cash_entries'), before);
     }
 
+
+    // A lost POST response must be reconciled against the entire saved action,
+    // without resubmitting. A partial save must remain an error.
+    for (const saveStatus of [true, false]) {
+      rows = [headers, row('Rajendra Kumar', 'Pending', 205)];
+      rows[1][21] = 'PT-0412';
+      let posts = 0;
+      globalThis.fetch = async (input, options) => {
+        if (options.method === 'GET') return { text: async () => JSON.stringify({ success: true, data: rows }) };
+        const url = new URL(input);
+        const cells = batchEnabled ? JSON.parse(options.body.get('cells')) : [{
+          columnIndex: Number(url.searchParams.get('columnIndex')), value: url.searchParams.get('value')
+        }];
+        posts++;
+        for (const { columnIndex, value } of cells) {
+          if (columnIndex === 16 && !saveStatus) continue;
+          rows[1][columnIndex - 1] = columnIndex === 13 ? new Date(value).toISOString() : value;
+        }
+        if (batchEnabled || cells.some(cell => cell.columnIndex === 16)) {
+          throw new DOMException('Response was lost after save', 'AbortError');
+        }
+        return { text: async () => JSON.stringify({ success: true }) };
+      };
+      await api.getEntries({ force: true, limit: 100000 });
+      const before = storage.get('pete_cash_entries');
+      const result = await api.approveEntry({ rowIndex: 2, hodName: 'Anjali prasad', approvedAmount: 205, remark: 'Checked' });
+      assert.equal(result.success, saveStatus);
+      assert.equal(posts, batchEnabled ? 1 : 4); // unchanged full amount needs no legacy write
+      if (!saveStatus) assert.equal(storage.get('pete_cash_entries'), before);
+    }
 
     // Generation uses the full fresh sheet, not cached/user-filtered records.
     const numbered = (ptNo) => { const item = row('Another User'); item[21] = ptNo; return item; };

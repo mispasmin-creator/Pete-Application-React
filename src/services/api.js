@@ -144,13 +144,16 @@ async function postGeneric(action, sheetName, payload = {}) {
     invalidateSheetCache(sheetName);
     try {
       const result = JSON.parse(text);
-      return typeof result?.success === 'boolean' ? result : { success: false, error: 'Invalid server response. Refresh and check the entry before submitting again.' };
+      return typeof result?.success === 'boolean' ? result : { success: false, unconfirmed: true, error: 'Invalid server response. Refresh and check the entry before submitting again.' };
     } catch (e) {
-      return { success: false, error: 'Server did not confirm the save. Check Apps Script deployment access and refresh the entry before submitting again.' };
+      return { success: false, unconfirmed: true, error: 'Server did not confirm the save. Check Apps Script deployment access and refresh the entry before submitting again.' };
     }
   } catch (err) {
     console.warn(`Apps Script POST failed for ${action}`, err);
-    return { success: false, error: err.message };
+    return { success: false, unconfirmed: true, error: err.message };
+  } finally {
+    // A lost response can still mean the server wrote successfully.
+    invalidateSheetCache(sheetName);
   }
 }
 
@@ -169,17 +172,47 @@ async function updateFmsCells(rowIndex, cells) {
   if (resolved.some(([columnIndex]) => !columnIndex)) {
     return { success: false, error: 'Required FMS columns are missing or duplicated. Check the sheet headers.' };
   }
+  const confirmUncertainSave = async result => {
+    if (!result.unconfirmed) return result;
+    // Read only: do not repeat a write whose response was lost.
+    const savedRows = await fetchSheetDataFresh('FMS');
+    const savedLayout = getFmsLayout(savedRows);
+    const savedRow = savedRows?.[rowIndex - 1];
+    if (!savedLayout || !savedRow) return result;
+    const sameEntry = ['PT No', 'Timestamp', 'Name'].every(name => {
+      const beforeCol = layout.column(name);
+      const afterCol = savedLayout.column(name);
+      return beforeCol && afterCol && String(rows[rowIndex - 1][beforeCol - 1] ?? '') === String(savedRow[afterCol - 1] ?? '');
+    });
+    const confirmed = sameEntry && cells.every(([name, expected]) => {
+      const col = savedLayout.column(name);
+      if (!col) return false;
+      const actual = savedRow[col - 1];
+      if (String(actual ?? '') === String(expected)) return true;
+      if (name === 'Actual 1' || name === 'Actual 2') {
+        const expectedTime = new Date(expected).getTime();
+        return Number.isFinite(expectedTime) && new Date(actual).getTime() === expectedTime;
+      }
+      return false;
+    });
+    return confirmed ? { success: true, confirmedAfterError: true } : result;
+  };
   if (FMS_BATCH_UPDATES) {
     const batch = await postGeneric('updateCells', 'FMS', {
       rowIndex, cells: resolved.map(([columnIndex, value]) => ({ columnIndex, value }))
     });
     // Retry only explicit unsupported-action errors, never ambiguous saves.
     const unsupportedBatch = /^(?:Error:\s*)?Unknown action:\s*updateCells\s*$/i.test(String(batch.error || '').trim());
-    if (batch.success || !unsupportedBatch) return batch;
+    if (batch.success || !unsupportedBatch) return confirmUncertainSave(batch);
   }
   for (const [columnIndex, value] of resolved) {
+    const name = cells.find(([cellName]) => layout.column(cellName) === columnIndex)?.[0];
+    // A full approval already has the requested amount; avoid a redundant
+    // server execution, while still persisting changed partial amounts first.
+    if ((name === 'Debit Amount' || name === 'Credit Amount') &&
+        Number(rows[rowIndex - 1][columnIndex - 1]) === Number(value)) continue;
     const result = await postGeneric('updateCell', 'FMS', { rowIndex, columnIndex, value });
-    if (!result.success) return result;
+    if (!result.success) return confirmUncertainSave(result);
   }
   return { success: true };
 }
