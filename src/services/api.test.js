@@ -96,6 +96,9 @@ test('sheet records include own pending entries while balances exclude unapprove
     globalThis.fetch = async (input, options) => {
       if (options.method === 'GET') return { text: async () => JSON.stringify({ success: true, data: rows }) };
       const url = new URL(input);
+      if (url.searchParams.get('action') === 'updateCells') {
+        return { text: async () => JSON.stringify({ success: false, error: 'Unknown action: updateCells' }) };
+      }
       writes.push(url);
       return { text: async () => JSON.stringify({ success: true }) };
     };
@@ -118,11 +121,20 @@ test('sheet records include own pending entries while balances exclude unapprove
     }
     const protectedBefore = rows.slice(1).map(item => [11, 13, 17, 19].map(index => item[index]));
     const approvalWrites = [];
+    const batchRequests = [];
     globalThis.fetch = async (input, options) => {
       const url = new URL(input);
       if (options.method === 'POST') {
-        approvalWrites.push(url);
-        rows[Number(url.searchParams.get('rowIndex')) - 1][Number(url.searchParams.get('columnIndex')) - 1] = url.searchParams.get('value');
+        assert.equal(url.searchParams.get('action'), 'updateCells');
+        const cells = JSON.parse(options.body.get('cells'));
+        batchRequests.push(cells);
+        for (const cell of cells) {
+          const cellUrl = new URL(url);
+          cellUrl.searchParams.set('columnIndex', cell.columnIndex);
+          cellUrl.searchParams.set('value', cell.value);
+          approvalWrites.push(cellUrl);
+          rows[Number(url.searchParams.get('rowIndex')) - 1][cell.columnIndex - 1] = String(cell.value);
+        }
       }
       return { text: async () => JSON.stringify(options.method === 'GET' ? { success: true, data: rows } : { success: true }) };
     };
@@ -139,6 +151,8 @@ test('sheet records include own pending entries while balances exclude unapprove
     assert.equal(approvalWrites.length, 0);
     const partial = await api.approveEntry({ hodName: 'Anjali prasad', rowIndex: 2, approvedAmount: 200, remark: 'Bill checked' });
     assert.equal(partial.success, true);
+    assert.equal(batchRequests.length, 1);
+    assert.equal(batchRequests[0].length, 5);
     assert.equal(partial.entry.debitAmount, 200);
     assert.equal(partial.entry.hodName, 'Anjali prasad');
     assert.match(partial.entry.remark1, /^Bill checked/);
@@ -178,6 +192,20 @@ test('sheet records include own pending entries while balances exclude unapprove
     assert.equal((await api.approveEntry({ rowIndex: 2, hodName: 'Anjali prasad' })).success, false);
     assert.equal(approvalWrites.length, 0);
     rows[0] = headers;
+
+    // An unconfirmed save must fail visibly and never trigger fallback writes.
+    for (const response of ['<html>Sign in</html>', JSON.stringify({ success: false, error: 'Write denied' }), '{}']) {
+      let posts = 0;
+      globalThis.fetch = async (input, options) => {
+        if (options.method === 'GET') return { text: async () => JSON.stringify({ success: true, data: rows }) };
+        posts++;
+        return { text: async () => response };
+      };
+      const before = storage.get('pete_cash_entries');
+      assert.equal((await api.approveEntry({ rowIndex: 2, hodName: 'Anjali prasad' })).success, false);
+      assert.equal(posts, 1);
+      assert.equal(storage.get('pete_cash_entries'), before);
+    }
 
 
     // Generation uses the full fresh sheet, not cached/user-filtered records.

@@ -462,6 +462,49 @@ function doPost(e) {
             return jsonSuccess("Data updated successfully");
         }
 
+        // Save workflow inputs in one execution; never write row placeholders
+        // across Planned/Delay output. Validate the complete request first.
+        else if (action === 'updateCells') {
+            var rowIndex = Number(params.rowIndex);
+            var cells = JSON.parse(params.cells || 'null');
+            if (sheetName !== 'FMS' || !Number.isInteger(rowIndex) ||
+                !Array.isArray(cells) || cells.length === 0 || cells.length > 8) {
+                throw new Error('Invalid workflow cell update');
+            }
+            var workflowLock = LockService.getScriptLock();
+            workflowLock.waitLock(30000);
+            try {
+                var layout = getFmsLayout(sheet);
+                if (rowIndex <= layout.headerRow || rowIndex > sheet.getLastRow()) {
+                    throw new Error('Entry not found. Refresh and try again.');
+                }
+                var headers = sheet.getRange(layout.headerRow, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+                var normalized = headers.map(function (header) { return String(header).toLowerCase().replace(/[^a-z0-9]/g, ''); });
+                var allowed = /^(debit(amount(outgoing)?)?|credit(amount(incoming)?)?|hodname|remark1|actual1|status|actual2|remark2)$/;
+                var protectedCols = getProtectedFormulaColumns(sheet, sheetName, headers.length);
+                var formulas = sheet.getRange(rowIndex, 1, 1, headers.length).getFormulas()[0];
+                var seen = {};
+                cells.forEach(function (cell) {
+                    var col = cell.columnIndex;
+                    var name = normalized[col - 1];
+                    if (!Number.isInteger(col) || !name || !allowed.test(name) || seen[col] ||
+                        normalized.indexOf(name) !== normalized.lastIndexOf(name) ||
+                        protectedCols[col - 1] || formulas[col - 1] ||
+                        !['string', 'number', 'boolean'].includes(typeof cell.value)) {
+                        throw new Error('Invalid or protected workflow column');
+                    }
+                    seen[col] = true;
+                });
+                cells.forEach(function (cell) {
+                    sheet.getRange(rowIndex, cell.columnIndex).setValue(cell.value);
+                });
+                SpreadsheetApp.flush();
+            } finally {
+                workflowLock.releaseLock();
+            }
+            return jsonSuccess('Workflow cells updated successfully');
+        }
+
         // ============== UPDATE CELL ==============
         else if (action === 'updateCell') {
             var rowIndex = parseInt(params.rowIndex);

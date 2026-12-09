@@ -60,7 +60,7 @@ export default function HODApprovalPage() {
 
   const showToast = (message, type = 'success') => {
     setToast({ show: true, message, type });
-    setTimeout(() => setToast({ show: false, message: '', type: 'success' }), 3000);
+    setTimeout(() => setToast({ show: false, message: '', type: 'success' }), type === 'error' ? 10000 : 3000);
   };
 
   const handleMissingPtNumbers = async () => {
@@ -110,7 +110,7 @@ export default function HODApprovalPage() {
         showToast(res.error || 'Failed to approve entry', 'error');
       }
     } catch (err) {
-      showToast('An error occurred while approving.', 'error');
+      showToast(err.message || 'An error occurred while approving.', 'error');
     } finally {
       setActionLoading(null);
     }
@@ -142,7 +142,7 @@ export default function HODApprovalPage() {
         showToast(res.error || 'Failed to reject entry', 'error');
       }
     } catch (err) {
-      showToast('An error occurred while rejecting.', 'error');
+      showToast(err.message || 'An error occurred while rejecting.', 'error');
     } finally {
       setActionLoading(null);
     }
@@ -312,11 +312,11 @@ export default function HODApprovalPage() {
       </div>
 
       {/* TOAST */}
-      {toast.show && (
-        <div className={`fixed bottom-4 right-4 md:bottom-10 md:right-10 flex items-center gap-2 px-4 py-3 rounded-xl shadow-2xl z-50 animate-slide-up border ${toast.type === 'success' ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-600' : 'bg-rose-500/10 border-rose-500/20 text-rose-600'}`}>
+      {toast.show && createPortal(
+        <div role={toast.type === 'error' ? 'alert' : 'status'} className={`fixed bottom-4 right-4 md:bottom-10 md:right-10 max-w-[calc(100vw-2rem)] flex items-center gap-2 px-4 py-3 rounded-xl shadow-2xl z-[10000] animate-slide-up border ${toast.type === 'success' ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-rose-50 border-rose-200 text-rose-700'}`}>
           {toast.type === 'success' ? <CheckCircle className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
           <p className="text-sm font-medium">{toast.message}</p>
-        </div>
+        </div>, document.body
       )}
 
       {/* PENDING APPROVALS TABLE */}
@@ -623,7 +623,7 @@ export default function HODApprovalPage() {
                 <ShieldCheck className="w-5 h-5 text-amber-500" />
                 <span>Review Entry Details</span>
               </h3>
-              <button onClick={() => setSelectedEntry(null)} className="text-slate-400 hover:text-slate-900">✕</button>
+              <button onClick={() => setSelectedEntry(null)} disabled={actionLoading === selectedEntry.id} className="text-slate-400 hover:text-slate-900">✕</button>
             </div>
 
             {/* ENTRY DETAILS GRID */}
@@ -752,7 +752,7 @@ export default function HODApprovalPage() {
                 className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-xl text-xs font-bold transition-colors flex items-center space-x-1"
               >
                 <X className="w-4 h-4" />
-                <span>Reject</span>
+                <span>{actionLoading === selectedEntry.id ? 'Saving...' : 'Reject'}</span>
               </button>
 
               <button
@@ -763,7 +763,7 @@ export default function HODApprovalPage() {
                 className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-sm transition-all disabled:opacity-50"
               >
                 <Check className="w-4 h-4" />
-                <span>Approve</span>
+                <span>{actionLoading === selectedEntry.id ? 'Saving...' : 'Approve'}</span>
               </button>
             </div>
           </div>

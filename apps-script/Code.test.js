@@ -61,6 +61,31 @@ test('row updates preserve Planned/Delay output cells and existing formulas', ()
   assert.ok(writes.every(write => ![...protectedColumns, 11].includes(write.col)));
 });
 
+test('workflow batch saves only supplied inputs including blank remarks', () => {
+  const { call, writes } = backend(true);
+  const cells = [
+    { columnIndex: 5, value: 200 }, { columnIndex: 15, value: 'HOD' },
+    { columnIndex: 17, value: '' }, { columnIndex: 13, value: '12/09/2026 10:00:00' },
+    { columnIndex: 16, value: 'Approved' }
+  ];
+  assert.equal(call('updateCells', { rowIndex: 7, cells: JSON.stringify(cells) }).success, true);
+  assert.deepEqual(writes, cells.map(cell => ({ row: 7, col: cell.columnIndex, value: cell.value })));
+});
+
+test('invalid workflow batches fail validation before any cell is written', () => {
+  for (const invalid of [12, 14, 18, 20, 11, 22, 23, 0, 5.5, 15]) {
+    const { call, writes } = backend(true);
+    const cells = [{ columnIndex: 15, value: 'HOD' }, { columnIndex: invalid, value: 'overwrite' }];
+    assert.equal(call('updateCells', { rowIndex: 7, cells: JSON.stringify(cells) }).success, false);
+    assert.equal(writes.length, 0);
+  }
+  const { call, writes } = backend(true);
+  for (const rowIndex of [1, 6, 13, 7.5]) {
+    assert.equal(call('updateCells', { rowIndex, cells: JSON.stringify([{ columnIndex: 15, value: 'HOD' }]) }).success, false);
+  }
+  assert.equal(writes.length, 0);
+});
+
 for (const action of ['updateCell', 'markDeleted']) {
   test(`${action} rejects every Planned/Delay column and formula anchor`, () => {
     const { call, writes } = backend();

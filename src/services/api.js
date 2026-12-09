@@ -52,6 +52,24 @@ const SHEET_CACHE_TTL_MS = 60 * 1000;
 const sheetCache = new Map(); // sheetName -> { rows, at }
 const sheetInflight = new Map(); // sheetName -> Promise
 
+async function fetchWithTimeout(url, options) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    const text = await response.text();
+    if (response.ok === false) throw new Error(`Server returned HTTP ${response.status}. Please refresh and check the entry.`);
+    return text;
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      throw new Error('Server response timed out. Save status is unconfirmed; refresh and check the entry before submitting again.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function invalidateSheetCache(sheetName) {
   if (sheetName) sheetCache.delete(sheetName);
   else sheetCache.clear();
@@ -81,8 +99,7 @@ async function fetchSheetDataFresh(sheetName) {
     const cleanUrl = APPSCRIPT_URL.trim();
     const url = new URL(cleanUrl);
     url.searchParams.append("sheet", sheetName);
-    const res = await fetch(url.toString(), { method: "GET", redirect: "follow" });
-    const text = await res.text();
+    const text = await fetchWithTimeout(url.toString(), { method: "GET", redirect: "follow" });
     let json;
     try {
       json = JSON.parse(text);
@@ -116,17 +133,18 @@ async function postGeneric(action, sheetName, payload = {}) {
     const formData = new URLSearchParams();
     if (payload.rowData) formData.append("rowData", payload.rowData);
     if (payload.rowsData) formData.append("rowsData", payload.rowsData);
+    if (payload.cells) formData.append("cells", JSON.stringify(payload.cells));
 
-    const res = await fetch(url.toString(), {
+    const text = await fetchWithTimeout(url.toString(), {
       method: "POST",
       body: formData
     });
     invalidateSheetCache(sheetName);
-    const text = await res.text();
     try {
-      return JSON.parse(text);
+      const result = JSON.parse(text);
+      return typeof result?.success === 'boolean' ? result : { success: false, error: 'Invalid server response. Refresh and check the entry before submitting again.' };
     } catch (e) {
-      return { success: true, text };
+      return { success: false, error: 'Server did not confirm the save. Check Apps Script deployment access and refresh the entry before submitting again.' };
     }
   } catch (err) {
     console.warn(`Apps Script POST failed for ${action}`, err);
@@ -149,6 +167,12 @@ async function updateFmsCells(rowIndex, cells) {
   if (resolved.some(([columnIndex]) => !columnIndex)) {
     return { success: false, error: 'Required FMS columns are missing or duplicated. Check the sheet headers.' };
   }
+  const batch = await postGeneric('updateCells', 'FMS', {
+    rowIndex, cells: resolved.map(([columnIndex, value]) => ({ columnIndex, value }))
+  });
+  // Only an explicit unsupported-action response is safe to retry on an older
+  // deployment. Never retry an ambiguous network failure or partial save.
+  if (batch.success || !/^Unknown action: updateCells$/.test(batch.error || '')) return batch;
   for (const [columnIndex, value] of resolved) {
     const result = await postGeneric('updateCell', 'FMS', { rowIndex, columnIndex, value });
     if (!result.success) return result;
