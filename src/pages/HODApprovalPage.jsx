@@ -190,6 +190,11 @@ export default function HODApprovalPage() {
   const filteredEntries = applyFilters(entries);
   const filteredHistoryEntries = applyFilters(historyEntries);
   const bulkEntries = filteredEntries.filter(entry => selectedIds.has(entry.id));
+  const bulkSelectionCount = activeTab === 'pending' ? bulkEntries.length : 0;
+  const bulkButtonDisabled = bulkSelectionCount < 2 || loading || assigningPt || bulkSaving;
+  const bulkButtonHint = activeTab !== 'pending' ? 'Select entries in Pending Approvals'
+    : loading || assigningPt || bulkSaving ? 'Please wait'
+    : bulkSelectionCount < 2 ? 'Select at least 2 entries' : undefined;
   const allSelected = filteredEntries.length > 0 && bulkEntries.length === filteredEntries.length;
   const bulkGroups = new Map();
   if (bulkHods) {
@@ -395,6 +400,20 @@ export default function HODApprovalPage() {
               ))}
             </select>
           </div>
+          <span className="inline-flex w-44 shrink-0" title={bulkButtonHint}>
+            <button
+              type="button"
+              disabled={bulkButtonDisabled}
+              onClick={() => {
+                setBulkAmounts(new Map());
+                setBulkHods(new Map());
+              }}
+              className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-600 bg-emerald-600 px-3 py-2.5 text-xs font-bold text-white enabled:hover:bg-emerald-700 disabled:pointer-events-none disabled:border-slate-200 disabled:bg-slate-200 disabled:text-slate-600"
+            >
+              <ShieldCheck aria-hidden="true" className="h-4 w-4" />
+              Bulk Approval ({bulkSelectionCount})
+            </button>
+          </span>
         </div>
       </div>
 
@@ -437,23 +456,7 @@ export default function HODApprovalPage() {
                   <th className="py-3.5 px-4 text-center bg-slate-100 whitespace-nowrap align-middle">Photo</th>
                   <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Running Balance</th>
                   <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Remark</th>
-                  <th className="py-3.5 px-4 text-center bg-slate-100 whitespace-nowrap align-middle">
-                    {bulkEntries.length >= 2 && (
-                      <button
-                        type="button"
-                        disabled={loading || assigningPt || bulkSaving}
-                        onClick={() => {
-                          setBulkAmounts(new Map());
-                          setBulkHods(new Map());
-                        }}
-                        className="flex items-center justify-center gap-1.5 mx-auto mb-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg disabled:opacity-50"
-                      >
-                        <ShieldCheck aria-hidden="true" className="w-3.5 h-3.5" />
-                        Bulk Approval ({bulkEntries.length})
-                      </button>
-                    )}
-                    Action
-                  </th>
+                  <th className="py-3.5 px-4 text-center bg-slate-100 whitespace-nowrap align-middle">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
