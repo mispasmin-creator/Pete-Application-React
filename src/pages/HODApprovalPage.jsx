@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { ShieldCheck, CheckCircle, AlertCircle, RefreshCw, Check, X, Clock, History, Eye, FileText, ExternalLink, Search, Filter } from 'lucide-react';
+import { ShieldCheck, CheckCircle, AlertCircle, RefreshCw, Check, X, Clock, History, Eye, FileText, ExternalLink, Search, Filter, Ban } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { filterByAccess, getEntryAccessParams } from '../utils/entryAccess';
@@ -8,6 +8,8 @@ import { isHodRole } from '../utils/pageAccess';
 import { toViewUrl } from '../utils/driveUrl';
 import { formatMDY, formatPlannedDate } from '../utils/dateFormat';
 import Pagination, { usePagination } from '../components/Pagination';
+
+const requestedAmount = entry => Number(entry.debitAmount > 0 ? entry.debitAmount : entry.creditAmount);
 
 export default function HODApprovalPage() {
   const { user, isAdmin } = useAuth();
@@ -29,6 +31,10 @@ export default function HODApprovalPage() {
   const [groupHeadFilter, setGroupHeadFilter] = useState('All');
   const [firmNameFilter, setFirmNameFilter] = useState('All');
   const [userNameFilter, setUserNameFilter] = useState('All');
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [bulkHods, setBulkHods] = useState(null);
+  const [bulkAmounts, setBulkAmounts] = useState(new Map());
+  const [bulkSaving, setBulkSaving] = useState(false);
 
   const fetchEntries = useCallback(async (force = false) => {
     setLoading(true);
@@ -183,6 +189,87 @@ export default function HODApprovalPage() {
 
   const filteredEntries = applyFilters(entries);
   const filteredHistoryEntries = applyFilters(historyEntries);
+  const bulkEntries = filteredEntries.filter(entry => selectedIds.has(entry.id));
+  const allSelected = filteredEntries.length > 0 && bulkEntries.length === filteredEntries.length;
+  const bulkGroups = new Map();
+  if (bulkHods) {
+    for (const entry of bulkEntries) {
+      if (!bulkGroups.has(entry.firmName)) {
+        bulkGroups.set(entry.firmName, hodUsers.filter(hod =>
+          filterByAccess([entry], getEntryAccessParams(hod)).length > 0
+        ));
+      }
+    }
+  }
+  const getBulkHod = (firm, options) => options.length === 1
+    ? options[0]
+    : options.find(hod => hod.username === bulkHods.get(firm));
+  const getBulkAmount = entry => bulkAmounts.get(entry.id) ?? String(requestedAmount(entry));
+  const bulkAmountMissing = bulkHods && bulkEntries.some(entry =>
+    Number(entry.debitAmount ?? 0) === 0 && Number(entry.creditAmount ?? 0) === 0
+  );
+  const bulkAmountExceedsLimit = bulkHods && bulkEntries.some(entry =>
+    Number(getBulkAmount(entry)) > requestedAmount(entry)
+  );
+  const validBulkAmount = entry => {
+    const amount = Number(getBulkAmount(entry));
+    return Number.isFinite(amount) && amount > 0 && amount <= requestedAmount(entry) &&
+      Math.abs(amount * 100 - Math.round(amount * 100)) <= 0.000001;
+  };
+  const canApproveBulk = bulkEntries.length >= 2 && !bulkAmountMissing &&
+    bulkEntries.every(validBulkAmount) &&
+    [...bulkGroups].every(([firm, options]) => getBulkHod(firm, options));
+  const bulkTotals = bulkHods ? bulkEntries.reduce((totals, entry) => {
+    totals.debit += Number(entry.debitAmount) || 0;
+    totals.credit += Number(entry.creditAmount) || 0;
+    totals.approved += Number(getBulkAmount(entry)) || 0;
+    return totals;
+  }, { debit: 0, credit: 0, approved: 0 }) : null;
+
+  const handleBulkApprove = async () => {
+    if (!canApproveBulk || bulkSaving) return;
+    setBulkSaving(true);
+    const approved = [];
+    let firstError = '';
+    try {
+      // Approval updates a shared local entries cache, so save each entry in order.
+      for (const entry of bulkEntries) {
+        const hod = getBulkHod(entry.firmName, bulkGroups.get(entry.firmName));
+        try {
+          const amount = Number(getBulkAmount(entry));
+          const response = await api.approveEntry({
+            id: entry.id,
+            rowIndex: entry._rowIndex,
+            status: 'Approved',
+            ...(amount < requestedAmount(entry) && { approvedAmount: amount }),
+            hodName: hod.name || hod.username,
+            remark: entry.remark1 || ''
+          });
+          if (!response.success) throw new Error(response.error || 'Approval failed.');
+          approved.push({
+            ...entry,
+            ...response.entry,
+            status: 'Approved',
+            remarks: response.entry?.remark1 || entry.remarks,
+            actionTime: new Date().toLocaleTimeString()
+          });
+        } catch (error) {
+          firstError ||= `${entry.ptNo || entry.id}: ${error.message}`;
+        }
+      }
+      const approvedIds = new Set(approved.map(entry => entry.id));
+      setEntries(previous => previous.filter(entry => !approvedIds.has(entry.id)));
+      setHistoryEntries(previous => [...approved, ...previous]);
+      setSelectedIds(previous => new Set([...previous].filter(id => !approvedIds.has(id))));
+      const failed = bulkEntries.length - approved.length;
+      showToast(failed
+        ? `${approved.length} approved, ${failed} failed. ${firstError}`
+        : `${approved.length} entries approved.`, failed ? 'error' : 'success');
+    } finally {
+      setBulkSaving(false);
+      setBulkHods(null);
+    }
+  };
 
   const filterKey = [search, groupHeadFilter, firmNameFilter, userNameFilter].join('|');
   const pendingPager = usePagination(filteredEntries, 15, filterKey);
@@ -205,7 +292,7 @@ export default function HODApprovalPage() {
           {[...entries, ...historyEntries].some(entry => !entry.ptNo) && (
             <button
               onClick={handleMissingPtNumbers}
-              disabled={assigningPt || loading}
+              disabled={assigningPt || loading || bulkSaving}
               className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
             >
               {assigningPt ? 'Saving PT Numbers...' : 'Generate Missing PT Numbers'}
@@ -213,7 +300,7 @@ export default function HODApprovalPage() {
           )}
           <button
             onClick={() => fetchEntries(true)}
-            disabled={assigningPt || loading}
+            disabled={assigningPt || loading || bulkSaving}
             className="flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-600 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors border border-slate-200 shadow-sm"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-emerald-600' : ''}`} />
@@ -262,7 +349,7 @@ export default function HODApprovalPage() {
               type="text"
               placeholder="Search firm, reason, person, remark..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setSelectedIds(new Set()); }}
               className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2.5 text-xs text-slate-900 placeholder-slate-400 outline-none"
             />
           </div>
@@ -271,7 +358,7 @@ export default function HODApprovalPage() {
             <Filter className="w-4 h-4 text-emerald-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <select
               value={firmNameFilter}
-              onChange={(e) => setFirmNameFilter(e.target.value)}
+              onChange={(e) => { setFirmNameFilter(e.target.value); setSelectedIds(new Set()); }}
               className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl pl-10 pr-3 py-2.5 text-xs text-slate-900 outline-none"
             >
               <option value="All">All Firms</option>
@@ -285,7 +372,7 @@ export default function HODApprovalPage() {
             <Filter className="w-4 h-4 text-emerald-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <select
               value={userNameFilter}
-              onChange={(e) => setUserNameFilter(e.target.value)}
+              onChange={(e) => { setUserNameFilter(e.target.value); setSelectedIds(new Set()); }}
               className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl pl-10 pr-3 py-2.5 text-xs text-slate-900 outline-none"
             >
               <option value="All">All Users</option>
@@ -299,7 +386,7 @@ export default function HODApprovalPage() {
             <Filter className="w-4 h-4 text-emerald-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <select
               value={groupHeadFilter}
-              onChange={(e) => setGroupHeadFilter(e.target.value)}
+              onChange={(e) => { setGroupHeadFilter(e.target.value); setSelectedIds(new Set()); }}
               className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl pl-10 pr-3 py-2.5 text-xs text-slate-900 outline-none"
             >
               <option value="All">All Group Heads</option>
@@ -326,7 +413,19 @@ export default function HODApprovalPage() {
             <table className="w-full text-left border-collapse">
               <thead className="sticky top-0 z-20 bg-slate-100 shadow-sm">
                 <tr className="border-b border-slate-200 text-[11px] font-bold text-slate-700 uppercase tracking-wider">
-                  <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">PT No</th>
+                  <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all filtered pending PTs across pages"
+                        checked={allSelected}
+                        ref={input => { if (input) input.indeterminate = bulkEntries.length > 0 && !allSelected; }}
+                        disabled={loading || bulkSaving || filteredEntries.length === 0}
+                        onChange={event => setSelectedIds(new Set(event.target.checked ? filteredEntries.map(entry => entry.id) : []))}
+                      />
+                      PT No
+                    </label>
+                  </th>
                   <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Firm Name</th>
                   <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Name (User / Person)</th>
                   <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Date</th>
@@ -338,7 +437,23 @@ export default function HODApprovalPage() {
                   <th className="py-3.5 px-4 text-center bg-slate-100 whitespace-nowrap align-middle">Photo</th>
                   <th className="py-3.5 px-4 text-right bg-slate-100 whitespace-nowrap align-middle">Running Balance</th>
                   <th className="py-3.5 px-4 bg-slate-100 whitespace-nowrap align-middle">Remark</th>
-                  <th className="py-3.5 px-4 text-center bg-slate-100 whitespace-nowrap align-middle">Action</th>
+                  <th className="py-3.5 px-4 text-center bg-slate-100 whitespace-nowrap align-middle">
+                    {bulkEntries.length >= 2 && (
+                      <button
+                        type="button"
+                        disabled={loading || assigningPt || bulkSaving}
+                        onClick={() => {
+                          setBulkAmounts(new Map());
+                          setBulkHods(new Map());
+                        }}
+                        className="flex items-center justify-center gap-1.5 mx-auto mb-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg disabled:opacity-50"
+                      >
+                        <ShieldCheck aria-hidden="true" className="w-3.5 h-3.5" />
+                        Bulk Approval ({bulkEntries.length})
+                      </button>
+                    )}
+                    Action
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
@@ -361,7 +476,24 @@ export default function HODApprovalPage() {
                           }`}
                       >
                         <td className="py-3.5 px-4 font-semibold text-emerald-700 whitespace-nowrap align-middle">
-                          {entry.ptNo || '-'}
+                          <label className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select PT ${entry.ptNo || entry.id}`}
+                              checked={selectedIds.has(entry.id)}
+                              disabled={bulkSaving}
+                              onChange={event => {
+                                const checked = event.target.checked;
+                                setSelectedIds(previous => {
+                                  const next = new Set(previous);
+                                  if (checked) next.add(entry.id);
+                                  else next.delete(entry.id);
+                                  return next;
+                                });
+                              }}
+                            />
+                            {entry.ptNo || '-'}
+                          </label>
                         </td>
                         <td className="py-3.5 px-4 font-semibold text-slate-900 whitespace-nowrap align-middle">
                           {entry.firmName || '-'}
@@ -441,11 +573,12 @@ export default function HODApprovalPage() {
                         <td className="py-3.5 px-4 text-right font-medium text-slate-700 whitespace-nowrap align-middle tabular-nums">
                           {formatCurrency(entry.runningBalance)}
                         </td>
-                        <td className="py-3.5 px-4 text-slate-500 max-w-xs truncate align-middle">
+                        <td title={entry.remarks || undefined} className="py-3.5 px-4 text-slate-500 max-w-xs truncate align-middle">
                           {entry.remarks || '-'}
                         </td>
                         <td className="py-3.5 px-4 text-center align-middle">
                           <button
+                            disabled={selectedIds.has(entry.id)}
                             onClick={() => {
                               setSelectedEntry(entry);
                               setHodRemark('');
@@ -457,7 +590,7 @@ export default function HODApprovalPage() {
                               setApprovedAmount(String(entry.debitAmount > 0 ? entry.debitAmount : entry.creditAmount));
                               setApprovalError('');
                             }}
-                            className="px-3.5 py-1.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm transition-all mx-auto"
+                            className="px-3.5 py-1.5 enabled:bg-gradient-to-r from-amber-500 to-amber-600 enabled:hover:from-amber-400 enabled:hover:to-amber-500 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm transition-all mx-auto disabled:bg-slate-200 disabled:text-slate-600 disabled:cursor-not-allowed"
                           >
                             <ShieldCheck className="w-3.5 h-3.5" />
                             <span>Action</span>
@@ -587,7 +720,7 @@ export default function HODApprovalPage() {
                       <td className="py-3.5 px-4 text-right font-medium text-slate-700 whitespace-nowrap align-middle tabular-nums">
                         {formatCurrency(entry.runningBalance)}
                       </td>
-                      <td className="py-3.5 px-4 text-slate-500 max-w-xs truncate align-middle">
+                      <td title={entry.remarks || undefined} className="py-3.5 px-4 text-slate-500 max-w-xs truncate align-middle">
                         {entry.remarks || '-'}
                       </td>
                       <td className="py-3.5 px-4 text-center align-middle">
@@ -610,6 +743,125 @@ export default function HODApprovalPage() {
           </div>
           <Pagination pager={historyPager} />
         </div>
+      )}
+
+      {bulkHods && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-md">
+          <div role="dialog" aria-modal="true" aria-labelledby="bulk-approval-title" className="bg-white border border-slate-200 w-full max-w-6xl max-h-[90vh] flex flex-col gap-4 rounded-2xl p-4 sm:p-6">
+            <h3 id="bulk-approval-title" className="text-base font-bold text-slate-900">
+              Bulk Approval ({bulkEntries.length} PETE)
+            </h3>
+            <div className="min-h-0 w-full overflow-y-auto rounded-xl border border-slate-200">
+              <table className="w-full table-fixed border-separate border-spacing-0 text-left text-[10px] sm:text-[11px] [overflow-wrap:anywhere] [&_th]:px-1 [&_td]:px-1 sm:[&_th]:px-2 sm:[&_td]:px-2">
+                <colgroup>
+                  <col className="w-[5%]" />
+                  <col className="w-[8%]" />
+                  <col className="w-[9%]" />
+                  <col className="w-[11%]" />
+                  <col className="w-[10%]" />
+                  <col className="w-[11%]" />
+                  <col className="w-[11%]" />
+                  <col className="w-[13%]" />
+                  <col className="w-[10%]" />
+                  <col className="w-[12%]" />
+                </colgroup>
+                <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
+                  <tr>
+                    <th scope="col" className="px-3 py-3 text-center">S. No.</th>
+                    <th scope="col" className="px-3 py-3">PT No</th>
+                    <th scope="col" className="px-3 py-3">Date</th>
+                    <th scope="col" className="px-3 py-3">Person Name</th>
+                    <th scope="col" className="px-2 py-3">Firm Name</th>
+                    <th scope="col" className="py-3 text-right sm:whitespace-nowrap">Debit Amount</th>
+                    <th scope="col" className="py-3 text-right sm:whitespace-nowrap">Credit Amount</th>
+                    <th scope="col" className="px-3 py-3">Reason</th>
+                    <th scope="col" className="px-3 py-3">Group Head</th>
+                    <th scope="col" className="px-3 py-3 text-right">Approved Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bulkEntries.map((entry, index) => (
+                    <tr key={entry.id} className="text-slate-700 [&>td]:align-middle [&>td]:border-b [&>td]:border-slate-100">
+                      <td className="px-3 py-2.5 text-center tabular-nums">{index + 1}</td>
+                      <td className="px-3 py-2.5 font-semibold text-emerald-700">{entry.ptNo || '-'}</td>
+                      <td className="px-3 py-2.5">{formatMDY(entry.date)}</td>
+                      <td className="px-3 py-2.5">{entry.personName || '-'}</td>
+                      <td className="px-2 py-2.5">{entry.firmName || '-'}</td>
+                      <td className="py-2.5 text-center tabular-nums sm:whitespace-nowrap">{entry.debitAmount ? formatCurrency(entry.debitAmount) : '-'}</td>
+                      <td className="py-2.5 text-center tabular-nums sm:whitespace-nowrap">{entry.creditAmount ? formatCurrency(entry.creditAmount) : '-'}</td>
+                      <td className="px-3 py-2.5">{entry.reason || '-'}</td>
+                      <td className="px-3 py-2.5">{entry.groupHead || '-'}</td>
+                      <td className="px-3 py-2.5 text-right">
+                        <input
+                          type="number"
+                          min="0.01"
+                          max={requestedAmount(entry)}
+                          step="0.01"
+                          value={getBulkAmount(entry)}
+                          aria-label={`Approved amount for PT ${entry.ptNo || index + 1}`}
+                          aria-invalid={!validBulkAmount(entry)}
+                          aria-describedby="bulk-amount-help"
+                          disabled={bulkSaving}
+                          onChange={event => {
+                            const amount = event.target.value;
+                            setBulkAmounts(previous => new Map(previous).set(entry.id, amount));
+                          }}
+                          className={`w-full min-w-0 [appearance:textfield] rounded-lg border px-2 py-1.5 text-left tabular-nums outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none ${validBulkAmount(entry) ? 'border-slate-300 focus:border-emerald-500' : 'border-red-600 focus:border-red-600 focus:ring-1 focus:ring-red-600'}`}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="sticky bottom-0 z-10 bg-slate-100 font-bold text-slate-900">
+                  <tr>
+                    <th scope="row" colSpan={5} className="border-t border-slate-200 px-3 py-3">Total PETE ({bulkEntries.length})</th>
+                    <td className="border-t border-slate-200 py-3 text-right tabular-nums sm:whitespace-nowrap">{formatCurrency(bulkTotals.debit)}</td>
+                    <td className="border-t border-slate-200 py-3 text-right tabular-nums sm:whitespace-nowrap">{formatCurrency(bulkTotals.credit)}</td>
+                    <td colSpan={2} className="border-t border-slate-200" />
+                    <td className="border-t border-slate-200 px-3 py-3 text-right tabular-nums">{formatCurrency(bulkTotals.approved)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+            <p id="bulk-amount-help" className="text-xs text-slate-600">
+              Enter an amount from ₹0.01 up to the requested amount. A partial approval closes the remaining amount.
+            </p>
+            <div className="grid max-h-[20vh] shrink-0 gap-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+              {[...bulkGroups].map(([firm, options]) => (
+                <label key={firm} className="block text-xs font-bold text-slate-700">
+                  HOD Name · {firm || 'No firm'}
+                  <select
+                    value={getBulkHod(firm, options)?.username || ''}
+                    onChange={event => {
+                      const username = event.target.value;
+                      setBulkHods(previous => new Map(previous).set(firm, username));
+                    }}
+                    disabled={bulkSaving || options.length <= 1}
+                    className="mt-1 block w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm"
+                  >
+                    {options.length !== 1 && <option value="">{options.length ? 'Select HOD Name' : 'No HOD assigned'}</option>}
+                    {options.map(hod => <option key={hod.username} value={hod.username}>{hod.name || hod.username}</option>)}
+                  </select>
+                </label>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={bulkSaving} onClick={() => setBulkHods(null)} className="px-4 py-2 text-xs font-bold">
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!canApproveBulk || bulkSaving}
+                onClick={handleBulkApprove}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:cursor-not-allowed ${bulkAmountMissing || bulkAmountExceedsLimit ? 'bg-red-100 text-red-800' : 'bg-emerald-600 text-white disabled:bg-slate-200 disabled:text-slate-600'}`}
+              >
+                {(bulkAmountMissing || bulkAmountExceedsLimit) && <Ban aria-hidden="true" className="w-4 h-4" />}
+                {bulkSaving ? 'Approving…' : bulkAmountMissing ? 'Debit & Credit Missing' : bulkAmountExceedsLimit ? 'Amount Exceeds Limit' : `Approve ${bulkEntries.length} PETE`}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
 
       {/* REVIEW & APPROVAL MODAL */}
