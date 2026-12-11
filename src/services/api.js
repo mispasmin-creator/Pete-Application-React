@@ -1,5 +1,6 @@
 import { filterByAccess } from '../utils/entryAccess.js';
 import { getFmsLayout } from '../utils/fmsLayout.js';
+import { toViewUrl } from '../utils/driveUrl.js';
 
 /**
  * API Service for Pete Cash Management System
@@ -828,7 +829,10 @@ export const api = {
           const mimeMatch = photoItem.match(/^data:(.*?);base64,/);
           const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
           const ext = mimeType.includes('pdf') ? 'pdf' : (mimeType.includes('png') ? 'png' : 'jpg');
-          const driveLink = await api.uploadFile(photoItem, `document_${Date.now()}_${i}.${ext}`, mimeType);
+          const driveLink = toViewUrl(await api.uploadFile(photoItem, `document_${Date.now()}_${i}.${ext}`, mimeType));
+          if (!/^https:\/\/drive\.google\.com\/file\/d\/[\w-]+\/view(?:[?#]|$)/i.test(driveLink)) {
+            return { success: false, error: 'Photo ka direct Drive link nahi mila. Dobara try karein.' };
+          }
           photoUrls.push(driveLink);
         } else if (typeof photoItem === 'string') {
           photoUrls.push(photoItem);
@@ -838,7 +842,11 @@ export const api = {
       photoUrls.push(payload.photoUrl);
     }
     
-    let photoUrlStr = photoUrls.join(",");
+    const photoLinks = photoUrls.flatMap((value) => value.split(',')).map(toViewUrl);
+    if (photoLinks.some((link) => /^https?:\/\/drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\//i.test(link))) {
+      return { success: false, error: 'Photo ka direct Drive link nahi mila. Dobara try karein.' };
+    }
+    const photoUrlStr = photoLinks.join(',');
 
     const submittedAt = formatDateForSubmit(new Date());
 

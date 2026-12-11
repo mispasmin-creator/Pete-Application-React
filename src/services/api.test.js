@@ -256,9 +256,14 @@ test(`sheet approval and balances with batch updates ${batchEnabled ? 'enabled' 
     currentRows[1][11] = '12/05/2026 15:44:00';
     currentRows[1][17] = '2026-12-07T07:09:00.000Z';
     const submittedRows = [];
+    const photoId = 'test-photo-file-id-123456';
+    let uploadedPhotoUrl = `https://drive.google.com/drive/folders/test-folder?lfhs=2${photoId}`;
     globalThis.fetch = async (input, options) => {
       if (options.method === 'GET') {
         return { text: async () => JSON.stringify({ success: true, data: currentRows }) };
+      }
+      if (new URL(input).searchParams.get('action') === 'uploadFile') {
+        return { text: async () => JSON.stringify({ success: true, fileUrl: uploadedPhotoUrl }) };
       }
       const submitted = JSON.parse(options.body.get('rowData'));
       submittedRows.push(submitted);
@@ -270,12 +275,18 @@ test(`sheet approval and balances with batch updates ${batchEnabled ? 'enabled' 
     };
     assert.equal((await api.getNextPtNumber()).ptNo, 'PT-0253');
     assert.equal(submittedRows.length, 0);
-    const created = await api.createEntry({ name: 'Rajendra Kumar', firmName: 'Pmmpl', date: '2026-12-07', debitAmount: 100 });
+    const entryPayload = { name: 'Rajendra Kumar', firmName: 'Pmmpl', date: '2026-12-07', debitAmount: 100, photos: ['data:image/jpeg;base64,YQ=='] };
+    const created = await api.createEntry(entryPayload);
     assert.equal(created.success, true);
     assert.equal(created.ptNo, 'PT-0254');
     assert.deepEqual(submittedRows.map(row => row[21]), ['PT-0253', 'PT-0254']);
     assert.ok(submittedRows.every(row => row.slice(11, 21).every(cell => cell === null)));
     assert.equal(created.entry.firmName, 'Pmmpl');
+    assert.ok(submittedRows.every(row => row[10] === `https://drive.google.com/file/d/${photoId}/view`));
+
+    uploadedPhotoUrl = 'https://drive.google.com/drive/folders/test-folder?lfhs=2';
+    assert.equal((await api.createEntry(entryPayload)).success, false);
+    assert.equal(submittedRows.length, 2);
 
     const repairWrites = [];
     // Persist the generated number so every UI reads the same identifier.
