@@ -6,6 +6,13 @@ export function getEntryAccessParams(user) {
   return { firmName: user.firmName || '' };
 }
 
+// Record views (Dashboard, Pete Record): admin sees every entry, everyone else
+// only the entries made under their own name. HOD/Tally keep firm-based access.
+export function getOwnEntryParams(user, isAdmin) {
+  if (isAdmin) return {};
+  return { createdBy: [user?.name, user?.username, user?.email].filter(Boolean) };
+}
+
 export function filterByAccess(entries, params = {}) {
   // An explicit empty identity must return no records, never unrestricted data.
   if (Object.hasOwn(params, 'createdBy')) {

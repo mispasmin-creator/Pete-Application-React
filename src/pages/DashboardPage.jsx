@@ -31,7 +31,7 @@ import {
 } from 'recharts';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
-import { getEntryAccessParams } from '../utils/entryAccess';
+import { getOwnEntryParams } from '../utils/entryAccess';
 import { toViewUrl } from '../utils/driveUrl';
 import { formatMDY } from '../utils/dateFormat';
 
@@ -63,14 +63,14 @@ export default function DashboardPage() {
     try {
       const params = {
         timeframe,
-        ...getEntryAccessParams(user, isAdmin)
+        ...getOwnEntryParams(user, isAdmin)
       };
 
       // Entries first: getEntries refreshes the local cache that getSummary reads
       // Recent entries and summary use the same Login sheet firm access.
       const entriesRes = await api.getEntries({
         timeframe,
-        ...getEntryAccessParams(user, isAdmin),
+        ...getOwnEntryParams(user, isAdmin),
         page: 1,
         limit: 10
       });

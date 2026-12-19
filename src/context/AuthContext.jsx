@@ -18,6 +18,8 @@ export function AuthProvider({ children }) {
       try {
         const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
         if (!saved) return;
+        // Download entries alongside the login check; the first page reuses this request
+        api.getEntries().catch(() => {});
         const res = await api.getUsers({ force: true });
         const identity = String(saved.username || saved.email || '').trim().toLowerCase();
         const current = res.users?.find(u => String(u.username || u.email || '').trim().toLowerCase() === identity);

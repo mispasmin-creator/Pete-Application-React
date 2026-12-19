@@ -265,6 +265,9 @@ export default function CreateEntryPage() {
         });
         setCurrentBalance(liveBalancePreview);
 
+        // Start loading the record list now, so it is (nearly) ready after the redirect
+        api.getEntries().catch(() => {});
+
         // Auto reset form or redirect after delay
         setTimeout(() => {
           navigate('/pete-record');

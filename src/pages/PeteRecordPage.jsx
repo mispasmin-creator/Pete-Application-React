@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
-import { getEntryAccessParams } from '../utils/entryAccess';
+import { getOwnEntryParams } from '../utils/entryAccess';
 import { isApprovedEntry } from '../utils/entryStatus';
 import { toViewUrl } from '../utils/driveUrl';
 import { formatMDY } from '../utils/dateFormat';
@@ -67,7 +67,7 @@ export default function PeteRecordPage() {
         department: department === 'All' ? '' : department,
         groupHead: groupHead === 'All' ? '' : groupHead,
         personName,
-        ...getEntryAccessParams(user, isAdmin)
+        ...getOwnEntryParams(user, isAdmin)
       };
 
       const res = await api.getEntries(params);

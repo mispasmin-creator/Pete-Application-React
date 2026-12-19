@@ -10,8 +10,9 @@ import { toViewUrl } from '../utils/driveUrl.js';
  */
 
 const APPSCRIPT_URL = (import.meta.env.VITE_APPSCRIPT_URL || "https://script.google.com/macros/s/AKfycbzfsDq0UaJ81eXDVzQ9Qn9rHiyqTovbGqsZOJQRdWbSscRH0_XiTu3A-H3L7QY3lliJBQ/exec").trim();
-// Enable only after the matching Apps Script deployment supports updateCells.
-const FMS_BATCH_UPDATES = import.meta.env.VITE_FMS_BATCH_UPDATES === 'true';
+// One request per approval/verification. A deployment without updateCells answers
+// "Unknown action" and we fall back to cell-by-cell writes. Set 'false' to disable.
+const FMS_BATCH_UPDATES = import.meta.env.VITE_FMS_BATCH_UPDATES !== 'false';
 
 const MOCK_STORAGE_KEY_ENTRIES = "pete_cash_entries";
 const MOCK_STORAGE_KEY_USERS = "pete_cash_users";
@@ -160,8 +161,8 @@ async function postGeneric(action, sheetName, payload = {}) {
 
 // Send only the cells owned by this action. Older deployed backends may write
 // entire update rows, including empty placeholders over sheet formulas.
-async function updateFmsCells(rowIndex, cells) {
-  const rows = await fetchSheetDataFresh('FMS');
+async function updateFmsCells(rowIndex, cells, freshRows = null) {
+  const rows = freshRows || await fetchSheetDataFresh('FMS');
   const layout = getFmsLayout(rows);
   if (!layout || !Number.isInteger(rowIndex) || rowIndex <= layout.headerIndex + 1 || !rows[rowIndex - 1]) {
     return { success: false, error: 'Entry or sheet headers not found. Refresh and try again.' };
@@ -823,21 +824,19 @@ export const api = {
     // Upload photos/PDFs to Google Drive if base64 provided
     let photoUrls = [];
     if (Array.isArray(payload.photos) && payload.photos.length > 0) {
-      for (let i = 0; i < payload.photos.length; i++) {
-        const photoItem = payload.photos[i];
-        if (typeof photoItem === 'string' && photoItem.startsWith('data:')) {
-          const mimeMatch = photoItem.match(/^data:(.*?);base64,/);
-          const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
-          const ext = mimeType.includes('pdf') ? 'pdf' : (mimeType.includes('png') ? 'png' : 'jpg');
-          const driveLink = toViewUrl(await api.uploadFile(photoItem, `document_${Date.now()}_${i}.${ext}`, mimeType));
-          if (!/^https:\/\/drive\.google\.com\/file\/d\/[\w-]+\/view(?:[?#]|$)/i.test(driveLink)) {
-            return { success: false, error: 'Photo ka direct Drive link nahi mila. Dobara try karein.' };
-          }
-          photoUrls.push(driveLink);
-        } else if (typeof photoItem === 'string') {
-          photoUrls.push(photoItem);
-        }
+      // Upload all files at the same time; the results keep the selected order.
+      const uploaded = await Promise.all(payload.photos.map(async (photoItem, i) => {
+        if (typeof photoItem !== 'string' || !photoItem.startsWith('data:')) return photoItem;
+        const mimeMatch = photoItem.match(/^data:(.*?);base64,/);
+        const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+        const ext = mimeType.includes('pdf') ? 'pdf' : (mimeType.includes('png') ? 'png' : 'jpg');
+        const driveLink = toViewUrl(await api.uploadFile(photoItem, `document_${Date.now()}_${i}.${ext}`, mimeType));
+        return /^https:\/\/drive\.google\.com\/file\/d\/[\w-]+\/view(?:[?#]|$)/i.test(driveLink) ? driveLink : null;
+      }));
+      if (uploaded.includes(null)) {
+        return { success: false, error: 'Photo ka direct Drive link nahi mila. Dobara try karein.' };
       }
+      photoUrls = uploaded.filter((item) => typeof item === 'string');
     } else if (payload.photoUrl) {
       photoUrls.push(payload.photoUrl);
     }
@@ -1012,7 +1011,7 @@ export const api = {
 
     const result = await updateFmsCells(rowIndex, [
       ['Actual 2', actual2], ['Remark 2', remark2]
-    ]);
+    ], rows); // reuse the sheet read above instead of downloading it twice
     if (!result.success) return result;
 
     if (entry) {

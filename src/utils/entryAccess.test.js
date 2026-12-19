@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterByAccess, getEntryAccessParams } from './entryAccess.js';
+import { filterByAccess, getEntryAccessParams, getOwnEntryParams } from './entryAccess.js';
 const entries = [
   { id: 'rkl', createdBy: 'Employee A', firmName: 'RKL' },
   { id: 'purab', createdBy: 'Employee B', firmName: ' Purab ' },
@@ -32,4 +32,9 @@ test('explicit creator queries still require an exact identity', () => {
   assert.deepEqual(filterByAccess(entries, { createdBy: [] }), []);
   assert.deepEqual(filterByAccess(entries, { createdBy: 'Employee' }), []);
   assert.deepEqual(filterByAccess(entries, { createdBy: ' employee a ' }).map(e => e.id), ['rkl']);
+});
+test('record views: admin sees all, others only their own entries', () => {
+  assert.deepEqual(filterByAccess(entries, getOwnEntryParams({ name: 'Employee A' }, true)), entries);
+  assert.deepEqual(filterByAccess(entries, getOwnEntryParams({ name: 'Employee A', firmName: 'All' }, false)).map(e => e.id), ['rkl']);
+  assert.deepEqual(filterByAccess(entries, getOwnEntryParams({}, false)), []);
 });

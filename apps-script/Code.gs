@@ -670,3 +670,47 @@ function uploadFileToDrive(base64Data, fileName, mimeType, folderId) {
         throw error;
     }
 }
+
+// ---- One-time speed fix: photos stored as base64 text inside FMS cells ----
+// Run movePhotosToDrive() from the editor. Each such cell is saved as a file in Drive
+// and replaced with its view link. A cell is only changed after its upload succeeds.
+function movePhotosToDrive() {
+    var lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try {
+        var sheet = getSpreadsheet().getSheetByName("FMS");
+        var layout = getFmsLayout(sheet);
+        var headers = sheet.getRange(layout.headerRow, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+        var photoCol = 0;
+        for (var c = 0; c < headers.length; c++) {
+            if (/photo|image/i.test(headers[c])) { photoCol = c + 1; break; }
+        }
+        if (!photoCol) throw new Error("Photo column not found");
+
+        var rowCount = sheet.getLastRow() - layout.headerRow;
+        if (rowCount < 1) return;
+        var values = sheet.getRange(layout.headerRow + 1, photoCol, rowCount, 1).getValues();
+        var moved = 0;
+
+        for (var i = 0; i < rowCount; i++) {
+            var cell = String(values[i][0]);
+            if (cell.indexOf("data:") === -1) continue;
+            var row = layout.headerRow + 1 + i;
+            var links = cell.split(/,(?=data:|https?:)/).map(function (item, n) {
+                var match = /^data:([^;]+);base64,/.exec(item);
+                if (!match) return item;
+                var ext = match[1].indexOf("pdf") !== -1 ? "pdf" : (match[1].indexOf("png") !== -1 ? "png" : "jpg");
+                return uploadFileToDrive(item, "fms_row" + row + "_" + n + "." + ext, match[1]);
+            });
+            sheet.getRange(row, photoCol).setValue(links.join(","));
+            console.log("row " + row + " -> " + links.join(","));
+            moved++;
+        }
+
+        SpreadsheetApp.flush();
+        invalidateSheetCache("FMS");
+        console.log("Done. Cells moved: " + moved);
+    } finally {
+        lock.releaseLock();
+    }
+}
