@@ -464,7 +464,7 @@ function doPost(e) {
 
         // Save workflow inputs in one execution; never write row placeholders
         // across Planned/Delay output. Validate the complete request first.
-        else if (action === 'updateCells') {
+        else if (action === 'updateCells' || action === 'updateCellsChecked') {
             var rowIndex = Number(params.rowIndex);
             var cells = JSON.parse(params.cells || 'null');
             if (sheetName !== 'FMS' || !Number.isInteger(rowIndex) ||
@@ -484,6 +484,19 @@ function doPost(e) {
                 var protectedCols = getProtectedFormulaColumns(sheet, sheetName, headers.length);
                 var formulas = sheet.getRange(rowIndex, 1, 1, headers.length).getFormulas()[0];
                 var seen = {};
+                // The app skips its own pre-save download, so confirm the row and columns here.
+                if (action === 'updateCellsChecked') {
+                    var expectPt = String(params.expectPtNo || '').trim();
+                    var actualPt = String(sheet.getRange(rowIndex, layout.ptCol).getDisplayValue()).trim();
+                    var sameColumns = cells.every(function (cell) {
+                        var wanted = String(cell.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+                        var found = String(normalized[cell.columnIndex - 1] || '').replace(/(outgoing|incoming)$/, '');
+                        return wanted !== '' && wanted === found;
+                    });
+                    if (!expectPt || expectPt !== actualPt || !sameColumns) {
+                        throw new Error('The sheet has changed. Refresh and try again.');
+                    }
+                }
                 cells.forEach(function (cell) {
                     var col = cell.columnIndex;
                     var name = normalized[col - 1];

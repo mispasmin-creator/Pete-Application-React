@@ -66,6 +66,15 @@ export default function DashboardPage() {
         ...getOwnEntryParams(user, isAdmin)
       };
 
+      // Show the last loaded figures at once; fresh ones replace them below.
+      const cached = api.getCachedEntries({ timeframe, ...getOwnEntryParams(user, isAdmin), page: 1, limit: 10 });
+      if (cached) {
+        const cachedSummary = await api.getSummary(params);
+        setSummary(cachedSummary.summary);
+        setRecentEntries(cached.entries);
+        setLoading(false);
+      }
+
       // Entries first: getEntries refreshes the local cache that getSummary reads
       // Recent entries and summary use the same Login sheet firm access.
       const entriesRes = await api.getEntries({

@@ -38,9 +38,8 @@ export default function TallyEntryPage() {
 
   const fetchEntries = useCallback(async (force = false) => {
     setLoading(true);
-    try {
-      const res = await api.getEntries({ status: 'Approved', limit: 100000, force: force === true, ...getEntryAccessParams(user, isAdmin) });
-      if (res.success && res.entries) {
+    const params = { status: 'Approved', limit: 100000, ...getEntryAccessParams(user, isAdmin) };
+    const show = res => {
         // HOD Approved entries only (Must be Approved by HOD)
         const approved = res.entries.filter(e => e.status === 'Approved');
         
@@ -51,7 +50,15 @@ export default function TallyEntryPage() {
 
         setEntries(pending);
         setHistoryEntries(history);
-      }
+    };
+    const cached = force !== true && api.getCachedEntries(params);
+    if (cached) {
+      show(cached);
+      setLoading(false);
+    }
+    try {
+      const res = await api.getEntries({ ...params, force: force === true });
+      if (res.success && res.entries) show(res);
     } catch (err) {
       console.error('Failed to load Tally entries:', err);
     } finally {

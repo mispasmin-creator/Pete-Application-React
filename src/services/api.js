@@ -48,13 +48,19 @@ initMockData();
    HELPERS
    ========================================================================== */
 function getLocal(key) { return JSON.parse(localStorage.getItem(key) || "[]"); }
-function setLocal(key, data) { localStorage.setItem(key, JSON.stringify(data)); }
+function setLocal(key, data) {
+  // The local copy is only a convenience; a full browser storage must not break loading.
+  try { localStorage.setItem(key, JSON.stringify(data)); } catch (e) { console.warn('Local copy not saved:', e); }
+}
 
 // Apps Script returns the whole sheet on every GET, so reuse a recent download
 // (and share one in-flight request) instead of re-fetching on every page/navigation.
 const SHEET_CACHE_TTL_MS = 60 * 1000;
 const sheetCache = new Map(); // sheetName -> { rows, at }
 const sheetInflight = new Map(); // sheetName -> Promise
+const sheetWrites = new Map(); // sheetName -> number of writes, to discard reads that started before one
+let lastFmsRows = null; // last FMS download; used only for column positions and PT No
+const unsupportedActions = new Set(); // actions the deployed Apps Script does not know
 
 async function fetchWithTimeout(url, options) {
   const controller = new AbortController();
@@ -75,8 +81,9 @@ async function fetchWithTimeout(url, options) {
 }
 
 function invalidateSheetCache(sheetName) {
-  if (sheetName) sheetCache.delete(sheetName);
-  else sheetCache.clear();
+  sheetCache.delete(sheetName);
+  sheetInflight.delete(sheetName);
+  sheetWrites.set(sheetName, (sheetWrites.get(sheetName) || 0) + 1);
 }
 
 async function fetchSheetData(sheetName, { force = false } = {}) {
@@ -84,12 +91,15 @@ async function fetchSheetData(sheetName, { force = false } = {}) {
   if (!force && cached && Date.now() - cached.at < SHEET_CACHE_TTL_MS) return cached.rows;
   if (sheetInflight.has(sheetName)) return sheetInflight.get(sheetName);
 
+  const writesBefore = sheetWrites.get(sheetName);
   const request = fetchSheetDataFresh(sheetName)
     .then(rows => {
+      // A save happened while downloading: this copy may be older than the sheet.
+      if (sheetWrites.get(sheetName) !== writesBefore) return fetchSheetData(sheetName, { force: true });
       if (rows) sheetCache.set(sheetName, { rows, at: Date.now() });
       return rows;
     })
-    .finally(() => sheetInflight.delete(sheetName));
+    .finally(() => { if (sheetInflight.get(sheetName) === request) sheetInflight.delete(sheetName); });
   sheetInflight.set(sheetName, request);
   return request;
 }
@@ -115,6 +125,7 @@ async function fetchSheetDataFresh(sheetName) {
       console.warn(`Apps Script error for sheet '${sheetName}':`, json.error);
       return null;
     }
+    if (sheetName === 'FMS') lastFmsRows = json.data;
     return json.data;
   } catch (err) {
     console.warn(`Failed to fetch sheet '${sheetName}':`, err);
@@ -138,6 +149,7 @@ async function postGeneric(action, sheetName, payload = {}) {
     if (payload.rowData) formData.append("rowData", payload.rowData);
     if (payload.rowsData) formData.append("rowsData", payload.rowsData);
     if (payload.cells) formData.append("cells", JSON.stringify(payload.cells));
+    if (payload.expectPtNo) formData.append("expectPtNo", payload.expectPtNo);
 
     const text = await fetchWithTimeout(url.toString(), {
       method: "POST",
@@ -159,9 +171,56 @@ async function postGeneric(action, sheetName, payload = {}) {
   }
 }
 
+function isUnknownAction(result, action) {
+  return new RegExp(`^(?:Error:\\s*)?Unknown action:\\s*${action}\\s*$`, 'i').test(String(result.error || '').trim());
+}
+
+// A response can be lost after the server saved. Read only; never repeat the write.
+async function confirmSave(result, rows, layout, rowIndex, cells) {
+  if (!result.unconfirmed) return result;
+  const savedRows = await fetchSheetDataFresh('FMS');
+  const savedLayout = getFmsLayout(savedRows);
+  const savedRow = savedRows?.[rowIndex - 1];
+  if (!savedLayout || !savedRow) return result;
+  const sameEntry = ['PT No', 'Timestamp', 'Name'].every(name => {
+    const beforeCol = layout.column(name);
+    const afterCol = savedLayout.column(name);
+    return beforeCol && afterCol && String(rows[rowIndex - 1][beforeCol - 1] ?? '') === String(savedRow[afterCol - 1] ?? '');
+  });
+  const confirmed = sameEntry && cells.every(([name, expected]) => {
+    const col = savedLayout.column(name);
+    if (!col) return false;
+    const actual = savedRow[col - 1];
+    if (String(actual ?? '') === String(expected)) return true;
+    if (name === 'Actual 1' || name === 'Actual 2') {
+      const expectedTime = new Date(expected).getTime();
+      return Number.isFinite(expectedTime) && new Date(actual).getTime() === expectedTime;
+    }
+    return false;
+  });
+  return confirmed ? { success: true, confirmedAfterError: true } : result;
+}
+
 // Send only the cells owned by this action. Older deployed backends may write
 // entire update rows, including empty placeholders over sheet formulas.
 async function updateFmsCells(rowIndex, cells, freshRows = null) {
+  // Fast path: one request, no sheet download first. Apps Script itself checks
+  // that the row still has this PT No and each column still has this header.
+  const checked = 'updateCellsChecked';
+  if (!freshRows && FMS_BATCH_UPDATES && !unsupportedActions.has(checked) && lastFmsRows) {
+    const known = lastFmsRows;
+    const knownLayout = getFmsLayout(known);
+    const ptColumn = knownLayout?.column('PT No');
+    const ptNo = ptColumn ? String(known[rowIndex - 1]?.[ptColumn - 1] || '').trim() : '';
+    const payloadCells = ptNo ? cells.map(([name, value]) => ({ columnIndex: knownLayout.column(name), name, value })) : [];
+    if (ptNo && rowIndex > knownLayout.headerIndex + 1 && payloadCells.every(cell => cell.columnIndex)) {
+      const result = await postGeneric(checked, 'FMS', { rowIndex, expectPtNo: ptNo, cells: payloadCells });
+      if (result.success) return result;
+      if (result.unconfirmed) return confirmSave(result, known, knownLayout, rowIndex, cells);
+      if (!isUnknownAction(result, checked)) return result;
+      unsupportedActions.add(checked);
+    }
+  }
   const rows = freshRows || await fetchSheetDataFresh('FMS');
   const layout = getFmsLayout(rows);
   if (!layout || !Number.isInteger(rowIndex) || rowIndex <= layout.headerIndex + 1 || !rows[rowIndex - 1]) {
@@ -174,38 +233,13 @@ async function updateFmsCells(rowIndex, cells, freshRows = null) {
   if (resolved.some(([columnIndex]) => !columnIndex)) {
     return { success: false, error: 'Required FMS columns are missing or duplicated. Check the sheet headers.' };
   }
-  const confirmUncertainSave = async result => {
-    if (!result.unconfirmed) return result;
-    // Read only: do not repeat a write whose response was lost.
-    const savedRows = await fetchSheetDataFresh('FMS');
-    const savedLayout = getFmsLayout(savedRows);
-    const savedRow = savedRows?.[rowIndex - 1];
-    if (!savedLayout || !savedRow) return result;
-    const sameEntry = ['PT No', 'Timestamp', 'Name'].every(name => {
-      const beforeCol = layout.column(name);
-      const afterCol = savedLayout.column(name);
-      return beforeCol && afterCol && String(rows[rowIndex - 1][beforeCol - 1] ?? '') === String(savedRow[afterCol - 1] ?? '');
-    });
-    const confirmed = sameEntry && cells.every(([name, expected]) => {
-      const col = savedLayout.column(name);
-      if (!col) return false;
-      const actual = savedRow[col - 1];
-      if (String(actual ?? '') === String(expected)) return true;
-      if (name === 'Actual 1' || name === 'Actual 2') {
-        const expectedTime = new Date(expected).getTime();
-        return Number.isFinite(expectedTime) && new Date(actual).getTime() === expectedTime;
-      }
-      return false;
-    });
-    return confirmed ? { success: true, confirmedAfterError: true } : result;
-  };
+  const confirmUncertainSave = result => confirmSave(result, rows, layout, rowIndex, cells);
   if (FMS_BATCH_UPDATES) {
     const batch = await postGeneric('updateCells', 'FMS', {
       rowIndex, cells: resolved.map(([columnIndex, value]) => ({ columnIndex, value }))
     });
     // Retry only explicit unsupported-action errors, never ambiguous saves.
-    const unsupportedBatch = /^(?:Error:\s*)?Unknown action:\s*updateCells\s*$/i.test(String(batch.error || '').trim());
-    if (batch.success || !unsupportedBatch) return confirmUncertainSave(batch);
+    if (batch.success || !isUnknownAction(batch, 'updateCells')) return confirmUncertainSave(batch);
   }
   for (const [columnIndex, value] of resolved) {
     const name = cells.find(([cellName]) => layout.column(cellName) === columnIndex)?.[0];
@@ -482,6 +516,43 @@ function nextPtNoFromRows(rows) {
   return `PT-${String(highest + 1).padStart(4, '0')}`;
 }
 
+function queryEntries(entries, params) {
+  if (params.status) {
+    entries = entries.filter(e => e.status === params.status || (!e.status && params.status === "Approved"));
+  }
+  entries = filterByAccess(entries, params);
+  if (params.startDate) entries = entries.filter(e => e.date >= params.startDate);
+  if (params.endDate) entries = entries.filter(e => e.date <= params.endDate);
+  if (params.department) entries = entries.filter(e => e.department.toLowerCase() === params.department.toLowerCase());
+  if (params.groupHead) entries = entries.filter(e => e.groupHead.toLowerCase() === params.groupHead.toLowerCase());
+  if (params.personName) entries = entries.filter(e => e.personName.toLowerCase().includes(params.personName.toLowerCase()));
+  
+  if (params.search) {
+    const s = params.search.toLowerCase();
+    entries = entries.filter(e =>
+      (e.reason && e.reason.toLowerCase().includes(s)) ||
+      (e.personName && e.personName.toLowerCase().includes(s)) ||
+      (e.groupHead && e.groupHead.toLowerCase().includes(s)) ||
+      (e.department && e.department.toLowerCase().includes(s)) ||
+      (e.id && e.id.toLowerCase().includes(s)) ||
+      (e.ptNo && e.ptNo.toLowerCase().includes(s))
+    );
+  }
+
+  entries.sort((a, b) => new Date(b.timestamp || b.date) - new Date(a.timestamp || a.date));
+  const page = parseInt(params.page) || 1;
+  const limit = parseInt(params.limit) || 50;
+  const startIndex = (page - 1) * limit;
+
+  return {
+    success: true,
+    entries: entries.slice(startIndex, startIndex + limit),
+    totalCount: entries.length,
+    page,
+    limit
+  };
+}
+
 export const api = {
 
   getNextPtNumber: async () => {
@@ -660,41 +731,13 @@ export const api = {
       entries = getLocal(MOCK_STORAGE_KEY_ENTRIES);
     }
 
-    // Apply filtering
-    if (params.status) {
-      entries = entries.filter(e => e.status === params.status || (!e.status && params.status === "Approved"));
-    }
-    entries = filterByAccess(entries, params);
-    if (params.startDate) entries = entries.filter(e => e.date >= params.startDate);
-    if (params.endDate) entries = entries.filter(e => e.date <= params.endDate);
-    if (params.department) entries = entries.filter(e => e.department.toLowerCase() === params.department.toLowerCase());
-    if (params.groupHead) entries = entries.filter(e => e.groupHead.toLowerCase() === params.groupHead.toLowerCase());
-    if (params.personName) entries = entries.filter(e => e.personName.toLowerCase().includes(params.personName.toLowerCase()));
-    
-    if (params.search) {
-      const s = params.search.toLowerCase();
-      entries = entries.filter(e =>
-        (e.reason && e.reason.toLowerCase().includes(s)) ||
-        (e.personName && e.personName.toLowerCase().includes(s)) ||
-        (e.groupHead && e.groupHead.toLowerCase().includes(s)) ||
-        (e.department && e.department.toLowerCase().includes(s)) ||
-        (e.id && e.id.toLowerCase().includes(s)) ||
-        (e.ptNo && e.ptNo.toLowerCase().includes(s))
-      );
-    }
+    return queryEntries(entries, params);
+  },
 
-    entries.sort((a, b) => new Date(b.timestamp || b.date) - new Date(a.timestamp || a.date));
-    const page = parseInt(params.page) || 1;
-    const limit = parseInt(params.limit) || 50;
-    const startIndex = (page - 1) * limit;
-
-    return {
-      success: true,
-      entries: entries.slice(startIndex, startIndex + limit),
-      totalCount: entries.length,
-      page,
-      limit
-    };
+  // Last loaded copy, for showing a page at once while getEntries downloads.
+  getCachedEntries: (params = {}) => {
+    const entries = getLocal(MOCK_STORAGE_KEY_ENTRIES).filter(e => e._rowIndex);
+    return entries.length ? queryEntries(entries, params) : null;
   },
 
   getSummary: async (params = {}) => {

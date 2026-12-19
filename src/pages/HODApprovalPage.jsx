@@ -38,21 +38,25 @@ export default function HODApprovalPage() {
 
   const fetchEntries = useCallback(async (force = false) => {
     setLoading(true);
+    const params = { limit: 100000, ...getEntryAccessParams(user, isAdmin) };
+    const show = res => {
+      setEntries(res.entries.filter(e => e.status !== 'Approved' && e.status !== 'Rejected' && !e.actual1));
+      setHistoryEntries(res.entries.filter(e => e.status === 'Approved' || e.status === 'Rejected' || Boolean(e.actual1)));
+    };
+    const cached = force !== true && api.getCachedEntries(params);
+    if (cached) {
+      show(cached);
+      setLoading(false);
+    }
     try {
       const [res, usersRes] = await Promise.all([
-        api.getEntries({ limit: 100000, force: force === true, ...getEntryAccessParams(user, isAdmin) }),
+        api.getEntries({ ...params, force: force === true }),
         api.getUsers({ force: force === true }),
       ]);
       setHodUsers(usersRes.success ? usersRes.users.filter(account =>
         account.status === 'Active' && isHodRole(account.role)
       ).map(({ name, username, firmName }) => ({ name, username, firmName })) : []);
-      if (res.success && res.entries) {
-        const pending = res.entries.filter(e => e.status !== 'Approved' && e.status !== 'Rejected' && !e.actual1);
-        const history = res.entries.filter(e => e.status === 'Approved' || e.status === 'Rejected' || Boolean(e.actual1));
-
-        setEntries(pending);
-        setHistoryEntries(history);
-      }
+      if (res.success && res.entries) show(res);
     } catch (err) {
       console.error('Failed to load HOD approval entries:', err);
     } finally {

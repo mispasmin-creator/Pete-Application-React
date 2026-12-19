@@ -70,8 +70,7 @@ export default function PeteRecordPage() {
         ...getOwnEntryParams(user, isAdmin)
       };
 
-      const res = await api.getEntries(params);
-      if (res.success && res.entries) {
+      const show = res => {
         const filtered = res.entries.filter(entry => entry.status === 'Approved');
 
         // Compute running balance on frontend: sort oldest→newest, calculate, then re-sort newest→oldest for display
@@ -95,7 +94,14 @@ export default function PeteRecordPage() {
         });
 
         setEntries(sortedOldFirst);
+      };
+      const cached = force !== true && api.getCachedEntries(params);
+      if (cached) {
+        show(cached);
+        setLoading(false);
       }
+      const res = await api.getEntries(params);
+      if (res.success && res.entries) show(res);
     } catch (err) {
       console.error('Failed to fetch entries:', err);
     } finally {
