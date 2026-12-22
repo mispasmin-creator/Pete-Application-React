@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 130" width="440" role="img" aria-label="Developed by Md Alauddin, click here" font-family='Segoe UI,Helvetica,Arial,sans-serif' text-anchor="middle">
+<style>.h{animation:point .8s ease-in-out infinite alternate}@keyframes point{to{transform:translateX(12px)}}.c{animation:blink 1.4s ease-in-out infinite alternate}@keyframes blink{to{opacity:.35}}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
+<rect x="2" y="2" width="436" height="126" rx="20" fill="#0f1b3d" stroke="#3b4bd8" stroke-width="3"/>
+<text x="245" y="34" font-size="15" fill="#e8ecff">Developed by</text>
+<g class="h"><text x="70" y="82" font-size="40">👉</text></g>
+<text x="245" y="80" font-size="36" font-weight="800" fill="#ffffff">Md Alauddin</text>
+<text class="c" x="245" y="110" font-size="14" font-weight="600" fill="#f5b83d">click here</text></svg>
