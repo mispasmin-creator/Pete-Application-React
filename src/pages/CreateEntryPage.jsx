@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
-import { filterByAccess, getEntryAccessParams } from '../utils/entryAccess';
+import { filterByAccess, getEntryAccessParams, getOwnEntryParams } from '../utils/entryAccess';
 import { toViewUrl } from '../utils/driveUrl';
 import { formatMDY } from '../utils/dateFormat';
 import DateInputMDY from '../components/DateInputMDY';
@@ -124,7 +124,8 @@ export default function CreateEntryPage() {
     const entryScope = isAdmin ? {} : { createdBy: [user?.username, user?.email, user?.name] };
     Promise.all([
       api.getEntries({ ...entryScope, limit: 100000, force: true }),
-      api.getEntries({ ...getEntryAccessParams(user), status: 'Approved', limit: 100000, force: true })
+      // Balance: admin sees every approved entry, others only their own approved entries.
+      api.getEntries({ ...getOwnEntryParams(user, isAdmin), status: 'Approved', limit: 100000, force: true })
     ])
       .then(([result, balanceResult]) => {
         if (!active) return;
